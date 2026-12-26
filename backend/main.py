@@ -1,0 +1,962 @@
+import csv
+import io
+import json
+import random
+import re
+import string
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from fastapi import FastAPI, File, Form, Header, HTTPException, Query, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, StreamingResponse
+from pydantic import BaseModel
+
+from ai_verifier import (
+    compute_trip_decision,
+    extract_challan_fields,
+    reconcile_dual_challans,
+    sha256_bytes,
+    verify_challan,
+)
+from auth import (
+    create_session,
+    extract_bearer_token,
+    hash_password,
+    require_role,
+    require_user,
+    revoke_token,
+    sanitize_user,
+    verify_password,
+)
+from config import CORS_ORIGINS, GEMINI_MODEL, UPLOADS_DIR, is_gemini_configured, is_supabase_configured
+from database import db, utcnow_iso
+from seed import seed_if_empty
+
+app = FastAPI(
+    title="MineLedger API",
+    description="Mining Challan Verification, Dispatch Management & Simulated Payment Platform (FastAPI + Supabase + Gemini Vision)",
+    version="1.1.0",
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=CORS_ORIGINS + ["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.on_event("startup")
+def on_startup():
+    seed_if_empty()
+
+
+# -------------------- Helpers --------------------
+
+
+def _enrich_challan(c: Dict[str, Any], user_map: Dict[int, Dict[str, Any]], trip_map: Dict[int, Dict[str, Any]]) -> Dict[str, Any]:
+    trip = trip_map.get(c["trip_id"])
+    uploader = user_map.get(c["uploaded_by_id"])
+    return {
+        **c,
+        "has_received_stamp": bool(c.get("has_received_stamp")),
+        "duplicate_detected": bool(c.get("duplicate_detected")),
+        "trip_code": trip["trip_code"] if trip else None,
+        "uploaded_by_name": uploader["name"] if uploader else None,
+        "file_url": f"/api/files/{c['stored_path']}",
+        "anomalies": json.loads(c.get("anomalies_json") or "[]"),
+        "comparison": json.loads(c.get("comparison_json") or "{}"),
+    }
+
+
+def _enrich_state(current_user: Dict[str, Any]) -> Dict[str, Any]:
+    role = current_user["role"]
+    uid = current_user["id"]
+
+    users = [sanitize_user(u) for u in db.select("users", order_by="id")]
+    trucks = db.select("trucks", order_by="id")
+    trips = db.select("trips", order_by="id", desc=True)
+    challans = db.select("challans", order_by="id", desc=True)
+    payments = db.select("payments", order_by="id", desc=True)
+    discrepancies = db.select("discrepancies", order_by="id", desc=True)
+    qr_registry = db.select("qr_registry", order_by="id")
+    logs = db.select("activity_logs", order_by="id", desc=True)[:60]
+
+    user_map = {u["id"]: u for u in users}
+    truck_map = {t["id"]: t for t in trucks}
+    trip_map = {tr["id"]: tr for tr in trips}
+
+    enriched_trucks = [
+        {
+            **t,
+            "owner_name": user_map.get(t["owner_id"], {}).get("name"),
+            "owner_org": user_map.get(t["owner_id"], {}).get("organization"),
+        }
+        for t in trucks
+    ]
+
+    enriched_challans = [_enrich_challan(c, user_map, trip_map) for c in challans]
+    challans_by_trip: Dict[int, List[Dict[str, Any]]] = {}
+    for ec in enriched_challans:
+        challans_by_trip.setdefault(ec["trip_id"], []).append(ec)
+
+    enriched_discs = [
+        {
+            **d,
+            "trip_code": trip_map.get(d["trip_id"], {}).get("trip_code"),
+            "truck_number": truck_map.get(trip_map.get(d["trip_id"], {}).get("truck_id", -1), {}).get("registration_number"),
+            "reported_by_name": user_map.get(d["reported_by_id"], {}).get("name"),
+        }
+        for d in discrepancies
+    ]
+    discs_by_trip: Dict[int, List[Dict[str, Any]]] = {}
+    for ed in enriched_discs:
+        discs_by_trip.setdefault(ed["trip_id"], []).append(ed)
+
+    enriched_payments = [
+        {
+            **p,
+            "trip_code": trip_map.get(p["trip_id"], {}).get("trip_code"),
+            "truck_number": truck_map.get(trip_map.get(p["trip_id"], {}).get("truck_id", -1), {}).get("registration_number"),
+            "owner_name": user_map.get(p["owner_id"], {}).get("name"),
+            "owner_org": user_map.get(p["owner_id"], {}).get("organization"),
+        }
+        for p in payments
+    ]
+    pay_by_trip = {p["trip_id"]: p for p in enriched_payments}
+
+    enriched_trips = []
+    for tr in trips:
+        truck = truck_map.get(tr["truck_id"], {})
+        mc = user_map.get(tr["mining_company_id"], {})
+        pl = user_map.get(tr["plant_id"], {})
+        ow = user_map.get(truck.get("owner_id", -1), {})
+        t_challans = challans_by_trip.get(tr["id"], [])
+        transport_chl = next(
+            (c for c in t_challans if c.get("doc_type") == "TRANSPORT_CHALLAN" and c.get("stage") == "RECEIVED_STAMPED"),
+            next((c for c in t_challans if c.get("doc_type") == "TRANSPORT_CHALLAN"), None),
+        )
+        weighbridge_sl = next(
+            (c for c in t_challans if c.get("doc_type") == "WEIGHBRIDGE_SLIP" or c.get("stage") == "PLANT_DELIVERY"),
+            None,
+        )
+        reconciliation = reconcile_dual_challans(transport_chl, weighbridge_sl)
+        decision = compute_trip_decision(transport_chl, weighbridge_sl, reconciliation)
+        t_discs = discs_by_trip.get(tr["id"], [])
+        qty_var = (
+            round(float(tr["received_qty_mt"]) - float(tr["dispatched_qty_mt"]), 2)
+            if tr.get("received_qty_mt") is not None
+            else None
+        )
+        payable_qty = float(tr["received_qty_mt"]) if tr.get("received_qty_mt") is not None else float(tr["dispatched_qty_mt"])
+        enriched_trips.append(
+            {
+                **tr,
+                "truck_number": truck.get("registration_number"),
+                "truck_capacity_mt": truck.get("capacity_mt"),
+                "owner_id": truck.get("owner_id"),
+                "owner_name": ow.get("name"),
+                "owner_org": ow.get("organization"),
+                "mining_company_name": mc.get("organization"),
+                "plant_name": pl.get("organization"),
+                "quantity_variance_mt": qty_var,
+                "expected_amount": round(payable_qty * float(tr["rate_per_mt"]), 2),
+                "challans": t_challans,
+                "transport_challan": transport_chl,
+                "weighbridge_slip": weighbridge_sl,
+                "reconciliation": reconciliation,
+                "decision": decision,
+                "challan_count": len(t_challans),
+                "discrepancies": t_discs,
+                "open_discrepancies": sum(1 for d in t_discs if d["status"] == "OPEN"),
+                "payment": pay_by_trip.get(tr["id"]),
+                "max_risk_score": max((c["risk_score"] for c in t_challans), default=0),
+                "has_flagged_challan": any(c["ai_verdict"] == "FLAGGED" for c in t_challans),
+            }
+        )
+
+    # ---- Strict role-based data scoping ----
+    if role == "truck_owner":
+        scoped_trucks = [t for t in enriched_trucks if t["owner_id"] == uid]
+        scoped_trips = [t for t in enriched_trips if t["owner_id"] == uid]
+        trip_ids = {t["id"] for t in scoped_trips}
+        scoped_challans = [c for c in enriched_challans if c["trip_id"] in trip_ids]
+        scoped_payments = [p for p in enriched_payments if p["owner_id"] == uid]
+        scoped_discs = [d for d in enriched_discs if d["trip_id"] in trip_ids]
+        scoped_logs = [l for l in logs if l.get("trip_id") in trip_ids or l.get("actor_name") == current_user["name"]]
+        scoped_qr = []
+        scoped_users = [sanitize_user(current_user)]
+    elif role == "plant":
+        scoped_trips = [t for t in enriched_trips if t["plant_id"] == uid]
+        trip_ids = {t["id"] for t in scoped_trips}
+        # Strip commercial payment/rate details for plant receiving role
+        sanitized_plant_trips = []
+        for t in scoped_trips:
+            copy_t = dict(t)
+            copy_t.pop("payment", None)
+            copy_t.pop("expected_amount", None)
+            copy_t.pop("rate_per_mt", None)
+            sanitized_plant_trips.append(copy_t)
+        scoped_trips = sanitized_plant_trips
+        scoped_trucks = []
+        scoped_challans = [c for c in enriched_challans if c["trip_id"] in trip_ids]
+        scoped_payments = []
+        scoped_discs = [d for d in enriched_discs if d["trip_id"] in trip_ids]
+        scoped_logs = [l for l in logs if l.get("trip_id") in trip_ids]
+        scoped_qr = []
+        scoped_users = [sanitize_user(current_user)]
+    else:
+        # mining_company sees their dispatched trips, fleet options, plants, AI lab & payments
+        scoped_trips = [t for t in enriched_trips if t["mining_company_id"] == uid]
+        trip_ids = {t["id"] for t in scoped_trips}
+        scoped_trucks = enriched_trucks
+        scoped_challans = [c for c in enriched_challans if c["trip_id"] in trip_ids]
+        scoped_payments = [p for p in enriched_payments if p["trip_id"] in trip_ids]
+        scoped_discs = [d for d in enriched_discs if d["trip_id"] in trip_ids]
+        scoped_logs = [l for l in logs if l.get("trip_id") in trip_ids or l.get("actor_role") == "mining_company"]
+        scoped_qr = qr_registry
+        scoped_users = [u for u in users if u["role"] in ("plant", "truck_owner") or u["id"] == uid]
+
+    stats = {
+        "total_trips": len(scoped_trips),
+        "active_trips": sum(1 for t in scoped_trips if t["status"] in ("ASSIGNED", "IN_TRANSIT", "ARRIVED_PLANT", "UNLOADED")),
+        "verified_trips": sum(1 for t in scoped_trips if t["status"] in ("VERIFIED", "PAID")),
+        "discrepancy_count": sum(1 for d in scoped_discs if d["status"] == "OPEN"),
+        "flagged_challans": sum(1 for c in scoped_challans if c["ai_verdict"] == "FLAGGED"),
+        "duplicate_challans": sum(1 for c in scoped_challans if c["duplicate_detected"]),
+        "total_dispatched_mt": round(sum(float(t["dispatched_qty_mt"]) for t in scoped_trips), 2),
+        "total_paid": round(sum(float(p["net_amount"]) for p in scoped_payments if p["status"] == "PAID"), 2),
+        "total_pending": round(sum(float(p["net_amount"]) for p in scoped_payments if p["status"] != "PAID"), 2),
+        "total_trucks": len(scoped_trucks),
+    }
+
+    return {
+        "user": sanitize_user(current_user),
+        "system": {
+            "database_mode": "supabase" if is_supabase_configured() else "sqlite_local",
+            "ai_engine": f"Gemini Vision API ({GEMINI_MODEL})" if is_gemini_configured() else "Built-in OCR Demo Fallback",
+            "gemini_live": is_gemini_configured(),
+            "payment_mode": "Simulated IMPS/NEFT Workflow",
+        },
+        "stats": stats,
+        "users": scoped_users,
+        "trucks": scoped_trucks,
+        "trips": scoped_trips,
+        "challans": scoped_challans,
+        "payments": scoped_payments,
+        "discrepancies": scoped_discs,
+        "qr_registry": scoped_qr,
+        "activity_logs": scoped_logs,
+    }
+
+
+def _log(actor_name: str, actor_role: str, action: str, summary: str, trip_id: Optional[int] = None):
+    db.insert(
+        "activity_logs",
+        {
+            "actor_name": actor_name,
+            "actor_role": actor_role,
+            "action": action,
+            "summary": summary,
+            "trip_id": trip_id,
+        },
+    )
+
+
+def _safe_filename(name: str) -> str:
+    return re.sub(r"[^A-Za-z0-9._-]", "_", name or "challan.png")
+
+
+def _gen_utr() -> str:
+    suffix = "".join(random.choices(string.digits, k=8))
+    return f"SIMUTR2026{suffix}"
+
+
+# -------------------- Pydantic Models --------------------
+
+
+class LoginPayload(BaseModel):
+    email: str
+    password: str
+
+
+class RegisterPayload(BaseModel):
+    name: str
+    email: str
+    password: str
+    role: str  # mining_company | truck_owner | plant
+    organization: str
+    phone: Optional[str] = None
+
+
+class TruckCreate(BaseModel):
+    registration_number: str
+    driver_name: str
+    driver_phone: Optional[str] = None
+    vehicle_type: str = "12-Wheeler Tipper"
+    capacity_mt: float = 26.0
+    permit_number: Optional[str] = None
+
+
+class TripCreate(BaseModel):
+    plant_id: int
+    truck_id: int
+    driver_name: Optional[str] = None
+    material: str
+    origin_mine: str
+    destination_plant: Optional[str] = None
+    expected_challan_no: Optional[str] = None
+    dispatched_qty_mt: float
+    rate_per_mt: float = 480.0
+    dispatch_date: Optional[str] = None
+    notes: Optional[str] = None
+
+
+class UnloadPayload(BaseModel):
+    received_qty_mt: float
+    notes: Optional[str] = None
+
+
+class DiscrepancyCreate(BaseModel):
+    category: str = "SHORTAGE"
+    severity: str = "HIGH"
+    description: str
+
+
+class DiscrepancyResolve(BaseModel):
+    resolution_notes: str = "Verified and resolved by mining company."
+
+
+class ReviewChallanPayload(BaseModel):
+    status: str  # APPROVED | REJECTED
+
+
+class PaymentActionPayload(BaseModel):
+    deductions: float = 0.0
+    payment_mode: str = "SIMULATED_IMPS"
+    bank_account_masked: str = "XXXX-XXXX-4821"
+    notes: Optional[str] = None
+
+
+# -------------------- Auth Routes --------------------
+
+
+@app.post("/api/auth/login")
+def login(payload: LoginPayload):
+    email = payload.email.strip().lower()
+    user = db.get_one("users", {"email": email})
+    if not user or not verify_password(payload.password, user.get("password_hash")):
+        raise HTTPException(status_code=401, detail="Invalid email or password.")
+    token = create_session(user["id"])
+    return {"token": token, "user": sanitize_user(user)}
+
+
+@app.post("/api/auth/register")
+def register(payload: RegisterPayload):
+    email = payload.email.strip().lower()
+    if payload.role not in ("mining_company", "truck_owner", "plant"):
+        raise HTTPException(status_code=400, detail="Role must be mining_company, truck_owner, or plant.")
+    if len(payload.password) < 4:
+        raise HTTPException(status_code=400, detail="Password must be at least 4 characters.")
+    if db.get_one("users", {"email": email}):
+        raise HTTPException(status_code=400, detail="An account with this email already exists.")
+    user = db.insert(
+        "users",
+        {
+            "name": payload.name.strip(),
+            "email": email,
+            "role": payload.role,
+            "organization": payload.organization.strip(),
+            "phone": payload.phone,
+            "password_hash": hash_password(payload.password),
+        },
+    )
+    token = create_session(user["id"])
+    _log(user["name"], user["role"], "ACCOUNT_CREATED", f"New {payload.role} account registered: {user['organization']}.")
+    return {"token": token, "user": sanitize_user(user)}
+
+
+@app.get("/api/auth/me")
+def me(authorization: Optional[str] = Header(default=None)):
+    user = require_user(authorization)
+    return {"user": sanitize_user(user)}
+
+
+@app.post("/api/auth/logout")
+def logout(authorization: Optional[str] = Header(default=None)):
+    token = extract_bearer_token(authorization)
+    revoke_token(token)
+    return {"ok": True}
+
+
+# -------------------- Core Routes --------------------
+
+
+@app.get("/api/health")
+def health():
+    return {
+        "status": "ok",
+        "service": "MineLedger FastAPI",
+        "database_mode": "supabase" if is_supabase_configured() else "sqlite_local",
+        "gemini_live": is_gemini_configured(),
+        "ai_model": GEMINI_MODEL if is_gemini_configured() else "demo_ocr_fallback",
+    }
+
+
+@app.get("/api/bootstrap")
+def bootstrap(authorization: Optional[str] = Header(default=None)):
+    user = require_user(authorization)
+    return _enrich_state(user)
+
+
+@app.post("/api/trucks")
+def create_truck(payload: TruckCreate, authorization: Optional[str] = Header(default=None)):
+    owner = require_user(authorization)
+    require_role(owner, "truck_owner")
+    plate = payload.registration_number.strip().upper()
+    if db.get_one("trucks", {"registration_number": plate}):
+        raise HTTPException(status_code=400, detail=f"Truck {plate} is already registered.")
+    truck = db.insert(
+        "trucks",
+        {
+            "registration_number": plate,
+            "owner_id": owner["id"],
+            "driver_name": payload.driver_name.strip(),
+            "driver_phone": payload.driver_phone,
+            "vehicle_type": payload.vehicle_type,
+            "capacity_mt": float(payload.capacity_mt),
+            "permit_number": payload.permit_number or f"PER-{random.randint(1000,9999)}",
+            "status": "AVAILABLE",
+        },
+    )
+    _log(owner["name"], owner["role"], "TRUCK_REGISTERED", f"Registered truck {plate} ({payload.capacity_mt} MT capacity).")
+    return truck
+
+
+@app.post("/api/trips")
+def create_trip(payload: TripCreate, authorization: Optional[str] = Header(default=None)):
+    mc = require_user(authorization)
+    require_role(mc, "mining_company")
+    truck = db.get_one("trucks", {"id": payload.truck_id})
+    if not truck:
+        raise HTTPException(status_code=404, detail="Truck not found.")
+    plant = db.get_one("users", {"id": payload.plant_id})
+    if not plant or plant["role"] != "plant":
+        raise HTTPException(status_code=404, detail="Plant user not found.")
+
+    count = db.count("trips")
+    trip_code = f"TRP-{1001 + count}"
+    expected_chl = payload.expected_challan_no or f"CHL-2026-{9001 + count}"
+    dispatch_date = payload.dispatch_date or utcnow_iso()[:10]
+
+    trip = db.insert(
+        "trips",
+        {
+            "trip_code": trip_code,
+            "mining_company_id": mc["id"],
+            "plant_id": payload.plant_id,
+            "truck_id": payload.truck_id,
+            "driver_name": payload.driver_name or truck["driver_name"],
+            "material": payload.material,
+            "origin_mine": payload.origin_mine,
+            "destination_plant": payload.destination_plant or plant["organization"],
+            "expected_challan_no": expected_chl,
+            "dispatched_qty_mt": float(payload.dispatched_qty_mt),
+            "rate_per_mt": float(payload.rate_per_mt),
+            "status": "ASSIGNED",
+            "dispatch_date": dispatch_date,
+            "notes": payload.notes or "",
+        },
+    )
+    db.update("trucks", truck["id"], {"status": "ON_TRIP"})
+    _log(
+        mc["name"],
+        "mining_company",
+        "TRIP_ASSIGNED",
+        f"Assigned {truck['registration_number']} ({trip_code}) for {payload.dispatched_qty_mt:.2f} MT {payload.material} to {trip['destination_plant']}.",
+        trip["id"],
+    )
+    return trip
+
+
+@app.post("/api/trips/{trip_id}/plant/arrive")
+def plant_confirm_arrival(trip_id: int, authorization: Optional[str] = Header(default=None)):
+    actor = require_user(authorization)
+    require_role(actor, "plant")
+    trip = db.get_one("trips", {"id": trip_id})
+    if not trip or trip["plant_id"] != actor["id"]:
+        raise HTTPException(status_code=404, detail="Trip not found for your plant.")
+    updated = db.update("trips", trip_id, {"status": "ARRIVED_PLANT", "arrived_at": utcnow_iso()})
+    _log(actor["name"], "plant", "TRUCK_ARRIVED", f"Confirmed gate-in arrival for trip {trip['trip_code']}.", trip_id)
+    return updated
+
+
+@app.post("/api/trips/{trip_id}/plant/unload")
+def plant_confirm_unload(trip_id: int, payload: UnloadPayload, authorization: Optional[str] = Header(default=None)):
+    actor = require_user(authorization)
+    require_role(actor, "plant")
+    trip = db.get_one("trips", {"id": trip_id})
+    if not trip or trip["plant_id"] != actor["id"]:
+        raise HTTPException(status_code=404, detail="Trip not found for your plant.")
+    dispatched = float(trip["dispatched_qty_mt"])
+    received = float(payload.received_qty_mt)
+    variance = round(received - dispatched, 2)
+    variance_pct = round((variance / dispatched) * 100, 1) if dispatched > 0 else 0.0
+
+    new_status = "DISCREPANCY" if abs(variance_pct) > 5.0 else "UNLOADED"
+    updated = db.update(
+        "trips",
+        trip_id,
+        {
+            "received_qty_mt": received,
+            "status": new_status,
+            "unloaded_at": utcnow_iso(),
+            "notes": payload.notes or trip.get("notes") or "",
+        },
+    )
+    db.update("trucks", trip["truck_id"], {"status": "AVAILABLE"})
+
+    if new_status == "DISCREPANCY":
+        db.insert(
+            "discrepancies",
+            {
+                "trip_id": trip_id,
+                "reported_by_id": actor["id"],
+                "category": "SHORTAGE" if variance < 0 else "OVERAGE",
+                "severity": "HIGH" if abs(variance_pct) > 8.0 else "MEDIUM",
+                "description": f"Auto-flagged weighbridge variance: {received:.2f} MT received vs {dispatched:.2f} MT dispatched ({variance:+.2f} MT / {variance_pct:+.1f}%).",
+                "status": "OPEN",
+            },
+        )
+        _log(actor["name"], "plant", "DISCREPANCY_AUTO_FLAGGED", f"Unloading variance on {trip['trip_code']}: {variance:+.2f} MT ({variance_pct:+.1f}%).", trip_id)
+    else:
+        _log(actor["name"], "plant", "UNLOADING_CONFIRMED", f"Unloading confirmed for {trip['trip_code']} — {received:.2f} MT received.", trip_id)
+
+    return {"trip": updated, "variance_mt": variance, "variance_pct": variance_pct}
+
+
+@app.post("/api/trips/{trip_id}/discrepancy")
+def report_discrepancy(trip_id: int, payload: DiscrepancyCreate, authorization: Optional[str] = Header(default=None)):
+    actor = require_user(authorization)
+    require_role(actor, "plant")
+    trip = db.get_one("trips", {"id": trip_id})
+    if not trip or trip["plant_id"] != actor["id"]:
+        raise HTTPException(status_code=404, detail="Trip not found for your plant.")
+    disc = db.insert(
+        "discrepancies",
+        {
+            "trip_id": trip_id,
+            "reported_by_id": actor["id"],
+            "category": payload.category,
+            "severity": payload.severity,
+            "description": payload.description,
+            "status": "OPEN",
+        },
+    )
+    db.update("trips", trip_id, {"status": "DISCREPANCY"})
+    _log(actor["name"], "plant", "DISCREPANCY_REPORTED", f"{payload.category} discrepancy reported on {trip['trip_code']}: {payload.description[:80]}", trip_id)
+    return disc
+
+
+@app.post("/api/discrepancies/{disc_id}/resolve")
+def resolve_discrepancy(disc_id: int, payload: DiscrepancyResolve, authorization: Optional[str] = Header(default=None)):
+    actor = require_user(authorization)
+    require_role(actor, "mining_company")
+    disc = db.get_one("discrepancies", {"id": disc_id})
+    if not disc:
+        raise HTTPException(status_code=404, detail="Discrepancy not found.")
+    updated = db.update(
+        "discrepancies",
+        disc_id,
+        {"status": "RESOLVED", "resolution_notes": payload.resolution_notes, "resolved_at": utcnow_iso()},
+    )
+    remaining = [d for d in db.select("discrepancies", {"trip_id": disc["trip_id"]}) if d["status"] == "OPEN"]
+    if not remaining:
+        trip = db.get_one("trips", {"id": disc["trip_id"]})
+        if trip and trip["status"] == "DISCREPANCY":
+            db.update("trips", trip["id"], {"status": "UNLOADED" if trip.get("received_qty_mt") else "ARRIVED_PLANT"})
+    _log(actor["name"], "mining_company", "DISCREPANCY_RESOLVED", f"Resolved discrepancy #{disc_id} on trip #{disc['trip_id']}.", disc["trip_id"])
+    return updated
+
+
+@app.post("/api/trips/{trip_id}/approve")
+def approve_delivery(trip_id: int, authorization: Optional[str] = Header(default=None)):
+    actor = require_user(authorization)
+    require_role(actor, "mining_company")
+    trip = db.get_one("trips", {"id": trip_id})
+    if not trip or trip["mining_company_id"] != actor["id"]:
+        raise HTTPException(status_code=404, detail="Trip not found.")
+    truck = db.get_one("trucks", {"id": trip["truck_id"]})
+    if not truck:
+        raise HTTPException(status_code=404, detail="Truck not found.")
+
+    # Enforce mandatory Dual-Challan Verification decision before approval
+    state = _enrich_state(actor)
+    enriched_trip = next((t for t in state["trips"] if t["id"] == trip_id), None)
+    decision = (enriched_trip or {}).get("decision") or {}
+    if not decision.get("can_approve", False):
+        reason_text = " ".join(decision.get("reasons") or ["Both challans are required before approval."])
+        raise HTTPException(
+            status_code=400,
+            detail=f"Approval blocked ({decision.get('label', 'HOLD')}): {reason_text}",
+        )
+
+    db.update("trips", trip_id, {"status": "VERIFIED", "verified_at": utcnow_iso()})
+    payable_qty = float(trip["received_qty_mt"]) if trip.get("received_qty_mt") is not None else float(trip["dispatched_qty_mt"])
+    rate = float(trip["rate_per_mt"])
+    gross = round(payable_qty * rate, 2)
+
+    existing_pay = db.get_one("payments", {"trip_id": trip_id})
+    if not existing_pay:
+        existing_pay = db.insert(
+            "payments",
+            {
+                "trip_id": trip_id,
+                "owner_id": truck["owner_id"],
+                "payable_qty_mt": payable_qty,
+                "rate_per_mt": rate,
+                "gross_amount": gross,
+                "deductions": 0.0,
+                "net_amount": gross,
+                "status": "PENDING",
+                "payment_mode": "SIMULATED_IMPS",
+                "bank_account_masked": "XXXX-XXXX-4821",
+                "notes": "Auto-generated after delivery verification.",
+            },
+        )
+    _log(actor["name"], "mining_company", "DELIVERY_APPROVED", f"Approved delivery for {trip['trip_code']} (Payable: ₹{gross:,.2f}).", trip_id)
+    return {"trip_id": trip_id, "status": "VERIFIED", "payment": existing_pay}
+
+
+@app.post("/api/challans/upload")
+async def upload_challan(
+    trip_id: int = Form(...),
+    stage: str = Form("RECEIVED_STAMPED"),
+    doc_type: Optional[str] = Form(None),
+    file: UploadFile = File(...),
+    override_challan_no: Optional[str] = Form(None),
+    override_pass_no: Optional[str] = Form(None),
+    override_truck_no: Optional[str] = Form(None),
+    override_qty_mt: Optional[str] = Form(None),
+    override_gross_wt_mt: Optional[str] = Form(None),
+    override_tare_wt_mt: Optional[str] = Form(None),
+    override_date: Optional[str] = Form(None),
+    override_destination: Optional[str] = Form(None),
+    override_gate_entry_no: Optional[str] = Form(None),
+    override_po_no: Optional[str] = Form(None),
+    override_wb_no: Optional[str] = Form(None),
+    override_qr_token: Optional[str] = Form(None),
+    authorization: Optional[str] = Header(default=None),
+):
+    uploader = require_user(authorization)
+    require_role(uploader, "truck_owner")
+    trip = db.get_one("trips", {"id": trip_id})
+    if not trip:
+        raise HTTPException(status_code=404, detail="Trip not found.")
+    truck = db.get_one("trucks", {"id": trip["truck_id"]})
+    if not truck or truck["owner_id"] != uploader["id"]:
+        raise HTTPException(status_code=403, detail="You can only upload challans for your own trucks.")
+
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+
+    file_hash = sha256_bytes(data)
+    safe_name = f"chl_{trip_id}_{file_hash[:8]}_{_safe_filename(file.filename)}"
+    fp = UPLOADS_DIR / safe_name
+    fp.write_bytes(data)
+
+    overrides = {
+        "doc_type": doc_type or None,
+        "challan_number": override_challan_no or None,
+        "pass_no": override_pass_no or None,
+        "truck_number": override_truck_no or None,
+        "quantity_mt": override_qty_mt if override_qty_mt not in (None, "") else None,
+        "gross_wt_mt": override_gross_wt_mt if override_gross_wt_mt not in (None, "") else None,
+        "tare_wt_mt": override_tare_wt_mt if override_tare_wt_mt not in (None, "") else None,
+        "date": override_date or None,
+        "destination": override_destination or None,
+        "gate_entry_no": override_gate_entry_no or None,
+        "po_no": override_po_no or None,
+        "wb_no": override_wb_no or None,
+        "qr_token": override_qr_token or None,
+    }
+
+    extracted = extract_challan_fields(
+        file_path=fp,
+        file_bytes=data,
+        file_name=file.filename or safe_name,
+        trip={**trip, "truck_number": truck["registration_number"]},
+        stage=stage,
+        manual_overrides=overrides,
+    )
+    ver = verify_challan(
+        extracted=extracted,
+        file_sha256=file_hash,
+        trip=trip,
+        truck=truck,
+        stage=stage,
+        existing_challans=db.select("challans"),
+        qr_records=db.select("qr_registry"),
+    )
+
+    inserted = db.insert(
+        "challans",
+        {
+            "trip_id": trip_id,
+            "stage": stage,
+            "uploaded_by_id": uploader["id"],
+            "file_name": file.filename or safe_name,
+            "stored_path": safe_name,
+            "file_sha256": file_hash,
+            "raw_text": extracted["raw_text"],
+            "extracted_challan_no": extracted["challan_number"],
+            "extracted_truck_no": extracted["truck_number"],
+            "extracted_qty_mt": extracted["quantity_mt"],
+            "extracted_date": extracted["date"],
+            "extracted_destination": extracted["destination"],
+            "extracted_material": extracted["material"],
+            "extracted_qr_token": extracted["qr_token"],
+            "has_received_stamp": extracted["has_received_stamp"],
+            "doc_type": extracted.get("doc_type") or ("WEIGHBRIDGE_SLIP" if stage == "PLANT_DELIVERY" else "TRANSPORT_CHALLAN"),
+            "pass_no": extracted.get("pass_no"),
+            "permit_no": extracted.get("permit_no"),
+            "eway_bill": extracted.get("eway_bill"),
+            "transporter_name": extracted.get("transporter_name"),
+            "grade": extracted.get("grade"),
+            "gross_wt_mt": extracted.get("gross_wt_mt"),
+            "tare_wt_mt": extracted.get("tare_wt_mt"),
+            "net_wt_mt": extracted.get("net_wt_mt") or extracted.get("quantity_mt"),
+            "gate_entry_no": extracted.get("gate_entry_no"),
+            "po_no": extracted.get("po_no"),
+            "hsn_code": extracted.get("hsn_code"),
+            "wb_no": extracted.get("wb_no"),
+            "qr_status": ver["qr_status"],
+            "duplicate_detected": ver["duplicate_detected"],
+            "duplicate_of_id": ver["duplicate_of_id"],
+            "assignment_match_score": ver["assignment_match_score"],
+            "ocr_confidence": extracted["confidence"],
+            "risk_score": ver["risk_score"],
+            "ai_verdict": ver["ai_verdict"],
+            "anomalies_json": json.dumps(ver["anomalies"]),
+            "comparison_json": json.dumps(ver["comparison"]),
+            "extraction_engine": extracted["engine"],
+            "review_status": "PENDING",
+        },
+    )
+
+    if trip["status"] == "ASSIGNED" and stage == "DEPARTURE":
+        db.update("trips", trip_id, {"status": "IN_TRANSIT"})
+
+    _log(
+        uploader["name"],
+        uploader["role"],
+        "CHALLAN_AI_SCANNED",
+        f"Uploaded {stage} challan on {trip['trip_code']} — AI Verdict: {ver['ai_verdict']} (Risk {ver['risk_score']}/100, QR: {ver['qr_status']}).",
+        trip_id,
+    )
+
+    user_map = {u["id"]: sanitize_user(u) for u in db.select("users")}
+    trip_map = {t["id"]: t for t in db.select("trips")}
+    return _enrich_challan(inserted, user_map, trip_map)
+
+
+@app.post("/api/challans/{challan_id}/review")
+def review_challan(challan_id: int, payload: ReviewChallanPayload, authorization: Optional[str] = Header(default=None)):
+    actor = require_user(authorization)
+    require_role(actor, "mining_company")
+    chl = db.get_one("challans", {"id": challan_id})
+    if not chl:
+        raise HTTPException(status_code=404, detail="Challan not found.")
+    updated = db.update("challans", challan_id, {"review_status": payload.status})
+    _log(actor["name"], "mining_company", "CHALLAN_REVIEWED", f"Marked challan #{challan_id} as {payload.status}.", chl["trip_id"])
+    return updated
+
+
+@app.post("/api/challans/{challan_id}/owner-confirm")
+def owner_confirm_challan(challan_id: int, authorization: Optional[str] = Header(default=None)):
+    owner = require_user(authorization)
+    require_role(owner, "truck_owner")
+    chl = db.get_one("challans", {"id": challan_id})
+    if not chl:
+        raise HTTPException(status_code=404, detail="Challan not found.")
+    trip = db.get_one("trips", {"id": chl["trip_id"]})
+    truck = db.get_one("trucks", {"id": trip["truck_id"]}) if trip else None
+    if not truck or truck["owner_id"] != owner["id"]:
+        raise HTTPException(status_code=403, detail="You can only confirm challans for your own trucks.")
+    updated = db.update("challans", challan_id, {"review_status": "OWNER_CONFIRMED"})
+    _log(owner["name"], "truck_owner", "CHALLAN_OWNER_CONFIRMED", f"Owner reviewed and confirmed extracted OCR details on challan #{challan_id}.", chl["trip_id"])
+    return updated
+
+
+@app.post("/api/payments/{payment_id}/approve")
+def approve_payment(payment_id: int, payload: PaymentActionPayload, authorization: Optional[str] = Header(default=None)):
+    actor = require_user(authorization)
+    require_role(actor, "mining_company")
+    pay = db.get_one("payments", {"id": payment_id})
+    if not pay:
+        raise HTTPException(status_code=404, detail="Payment not found.")
+    deductions = float(payload.deductions or 0.0)
+    net = round(max(0.0, float(pay["gross_amount"]) - deductions), 2)
+    updated = db.update(
+        "payments",
+        payment_id,
+        {
+            "deductions": deductions,
+            "net_amount": net,
+            "status": "APPROVED",
+            "payment_mode": payload.payment_mode,
+            "bank_account_masked": payload.bank_account_masked,
+            "notes": payload.notes or pay.get("notes") or "Approved for simulated disbursement.",
+            "approved_at": utcnow_iso(),
+        },
+    )
+    _log(actor["name"], "mining_company", "PAYMENT_APPROVED", f"Approved payment #{payment_id} for ₹{net:,.2f} (Deductions: ₹{deductions:,.2f}).", pay["trip_id"])
+    return updated
+
+
+@app.post("/api/payments/{payment_id}/simulate-pay")
+def simulate_pay(payment_id: int, payload: PaymentActionPayload, authorization: Optional[str] = Header(default=None)):
+    actor = require_user(authorization)
+    require_role(actor, "mining_company")
+    pay = db.get_one("payments", {"id": payment_id})
+    if not pay:
+        raise HTTPException(status_code=404, detail="Payment not found.")
+    utr = _gen_utr()
+    deductions = float(payload.deductions if payload.deductions is not None else pay.get("deductions", 0.0))
+    net = round(max(0.0, float(pay["gross_amount"]) - deductions), 2)
+    now = utcnow_iso()
+    updated = db.update(
+        "payments",
+        payment_id,
+        {
+            "deductions": deductions,
+            "net_amount": net,
+            "status": "PAID",
+            "payment_mode": payload.payment_mode,
+            "reference_no": utr,
+            "bank_account_masked": payload.bank_account_masked,
+            "notes": payload.notes or f"Simulated {payload.payment_mode} settlement completed.",
+            "approved_at": pay.get("approved_at") or now,
+            "paid_at": now,
+        },
+    )
+    db.update("trips", pay["trip_id"], {"status": "PAID"})
+    _log(actor["name"], "mining_company", "PAYMENT_SETTLED", f"Simulated {payload.payment_mode} payout ₹{net:,.2f} completed (UTR: {utr}).", pay["trip_id"])
+    return updated
+
+
+@app.get("/api/files/{filename}")
+def get_file(filename: str):
+    fp = UPLOADS_DIR / Path(filename).name
+    if not fp.exists():
+        raise HTTPException(status_code=404, detail="File not found.")
+    return FileResponse(fp)
+
+
+@app.get("/api/register/export")
+def export_register(
+    format: str = Query("csv"),
+    token: Optional[str] = Query(default=None),
+    authorization: Optional[str] = Header(default=None),
+):
+    user = require_user(authorization, token)
+    require_role(user, "mining_company", "truck_owner")
+    state = _enrich_state(user)
+    headers = [
+        "Trip Code",
+        "Date",
+        "Truck No",
+        "Truck Owner",
+        "Driver",
+        "Material",
+        "Origin Mine",
+        "Destination Plant",
+        "Expected Challan",
+        "Pass No / Ch.No",
+        "Trans. Net (MT)",
+        "WB Gate Entry",
+        "WB No",
+        "WB Net (MT)",
+        "Dual Diff (MT)",
+        "Reconciliation",
+        "Decision",
+        "PO No",
+        "Dispatched (MT)",
+        "Received (MT)",
+        "Variance (MT)",
+        "Rate (INR/MT)",
+        "Amount (INR)",
+        "Trip Status",
+        "AI Max Risk",
+        "Payment Status",
+        "UTR Reference",
+    ]
+    rows = []
+    for t in state["trips"]:
+        pay = t.get("payment") or {}
+        tc = t.get("transport_challan") or {}
+        wb = t.get("weighbridge_slip") or {}
+        rec = t.get("reconciliation") or {}
+        dec = t.get("decision") or {}
+        rows.append(
+            [
+                t["trip_code"],
+                t["dispatch_date"],
+                t["truck_number"],
+                t["owner_org"] or t["owner_name"],
+                t["driver_name"],
+                t["material"],
+                t["origin_mine"],
+                t["destination_plant"],
+                t["expected_challan_no"],
+                tc.get("pass_no") or wb.get("pass_no") or "",
+                tc.get("net_wt_mt") or tc.get("extracted_qty_mt") or "",
+                wb.get("gate_entry_no") or "",
+                wb.get("wb_no") or "",
+                wb.get("net_wt_mt") or wb.get("extracted_qty_mt") or "",
+                rec.get("weight_diff_mt") if rec.get("weight_diff_mt") is not None else "",
+                rec.get("status") or "INCOMPLETE",
+                dec.get("decision") or "HOLD_AWAITING_DOCS",
+                wb.get("po_no") or "",
+                t["dispatched_qty_mt"],
+                t["received_qty_mt"] if t["received_qty_mt"] is not None else "",
+                t["quantity_variance_mt"] if t["quantity_variance_mt"] is not None else "",
+                t["rate_per_mt"],
+                pay.get("net_amount", t["expected_amount"]),
+                t["status"],
+                t["max_risk_score"],
+                pay.get("status", "NOT_INITIATED"),
+                pay.get("reference_no", ""),
+            ]
+        )
+
+    if format.lower() == "xlsx":
+        import openpyxl
+
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "Digital Challan Register"
+        ws.append(headers)
+        for r in rows:
+            ws.append(r)
+        stream = io.BytesIO()
+        wb.save(stream)
+        stream.seek(0)
+        return StreamingResponse(
+            stream,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": 'attachment; filename="MineLedger_Digital_Register.xlsx"'},
+        )
+
+    sio = io.StringIO()
+    writer = csv.writer(sio)
+    writer.writerow(headers)
+    writer.writerows(rows)
+    return StreamingResponse(
+        iter([sio.getvalue()]),
+        media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="MineLedger_Digital_Register.csv"'},
+    )

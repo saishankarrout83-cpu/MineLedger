@@ -1,0 +1,33 @@
+# Dependencies
+node_modules/
+frontend/node_modules/
+.venv/
+backend/.venv/
+venv/
+
+# Environment & secrets
+.env
+backend/.env
+frontend/.env
+*.env.local
+
+# Build & caches
+dist/
+frontend/dist/
+__pycache__/
+*.py[cod]
+*.log
+
+# Local fallback DB (re-seeded automatically on startup)
+*.db
+*.sqlite
+*.sqlite3
+
+# Uploaded user files (keep demo sample images)
+backend/uploads/chl_*
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
