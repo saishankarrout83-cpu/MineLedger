@@ -2,7 +2,6 @@ import React from 'react';
 import {
   Building2,
   Truck,
-  Factory,
   Sparkles,
   ShieldCheck,
   QrCode,
@@ -59,10 +58,10 @@ export default function LandingPage({ onOpenLogin, onOpenRegister }) {
               Replace Manual Challan Registers with <span>Verified Digital Trips.</span>
             </h1>
             <p className="lp-lead">
-              Built for mining truck owners, depositors, and receiving plants. Upload both the
-              <strong> Transport Challan</strong> and the <strong>Plant Weighbridge Slip</strong> —
-              MineLedger reads them with AI, reconciles every kilogram, blocks duplicates, and
-              tracks payments online.
+              Built for mining <strong>Depositors (Transport Sector)</strong> and <strong>Truck Owners</strong>.
+              No separate plant login needed — truck drivers bring back both the stamped{' '}
+              <strong>Transport Challan</strong> and the <strong>Destination Weighbridge Slip</strong>,
+              and MineLedger reads, verifies, logs, and tracks salary payments automatically.
             </p>
 
             <div className="lp-hero-ctas">
@@ -139,8 +138,8 @@ export default function LandingPage({ onOpenLogin, onOpenRegister }) {
             <div className="lp-stat-lbl">Transport Challan + Plant Weighbridge</div>
           </div>
           <div className="lp-stat">
-            <div className="lp-stat-num">3 Portals</div>
-            <div className="lp-stat-lbl">Isolated Mining, Owner & Plant Dashboards</div>
+            <div className="lp-stat-num">2 Portals</div>
+            <div className="lp-stat-lbl">Dedicated Depositor & Truck Owner Dashboards</div>
           </div>
           <div className="lp-stat">
             <div className="lp-stat-num">100%</div>
@@ -165,26 +164,26 @@ export default function LandingPage({ onOpenLogin, onOpenRegister }) {
           <div className="lp-steps">
             <div className="lp-step">
               <div className="lp-step-num">01</div>
-              <h3>Dispatch & Upload Both Challans</h3>
+              <h3>Order Passed & Challans Uploaded</h3>
               <p>
-                Mining company assigns a truck and creates the trip. Once delivered, the truck owner uploads
-                both the stamped <strong>Transport Challan</strong> and the <strong>Plant Weighbridge Slip</strong>.
+                The Depositor assigns a delivery order to a Truck Owner. After drivers return with the stamped
+                <strong> Transport Challan</strong> and <strong>Destination Weighbridge Slip</strong>, the owner uploads both online.
               </p>
             </div>
             <div className="lp-step">
               <div className="lp-step-num">02</div>
-              <h3>AI Verifies & Reconciles</h3>
+              <h3>AI Verifies & Logs Automatically</h3>
               <p>
-                Gemini Vision extracts Pass No, truck plate, Gross/Tare/Net weights, PO No, and QR code —
-                cross-checking both documents and flagging mismatches, shortages, or duplicates.
+                AI/OCR extracts date, truck number, loading location, destination, pass no., and weights —
+                checks duplicates & errors, lets the owner confirm, and logs the trip straight into the Digital Register.
               </p>
             </div>
             <div className="lp-step">
               <div className="lp-step-num">03</div>
-              <h3>Approve, Export & Settle</h3>
+              <h3>Depositor Verifies & Releases Pay</h3>
               <p>
-                Approval is unlocked only when both challans pass verification. Owners export clean CSV/Excel
-                registers and depositors settle via the simulated IMPS/NEFT payment flow.
+                Once both challans pass verification, the Depositor approves the trip online and settles payment —
+                helping truck owners and drivers get paid faster with full transparency.
               </p>
             </div>
           </div>
@@ -240,22 +239,25 @@ export default function LandingPage({ onOpenLogin, onOpenRegister }) {
         <div className="lp-container">
           <div className="lp-sec-head">
             <span className="lp-sec-tag">ROLE-BASED ACCESS</span>
-            <h2>Dedicated Dashboards for Every Stakeholder</h2>
-            <p>Each user signs in and sees only the trips, challans, and data belonging to their role.</p>
+            <h2>Two Focused Portals — Zero Extra Clutter</h2>
+            <p>Each user signs in and sees only the trips, challans, and payment records belonging to their role.</p>
           </div>
 
-          <div className="lp-roles-grid">
+          <div className="lp-roles-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', maxWidth: 880, margin: '0 auto' }}>
             <div className="lp-role-card">
               <div className="lp-role-icon navy"><Building2 size={22} /></div>
-              <h3>Mining Company</h3>
+              <h3>Depositor (Transport Sector)</h3>
               <ul>
-                <li>Assign trucks & create dispatch trips</li>
-                <li>Monitor live trip & dual-challan status</li>
-                <li>Audit flagged slips in AI Challan Lab</li>
-                <li>Approve verified deliveries & simulate payouts</li>
+                <li>Receive mine orders & assign trucks to owners</li>
+                <li>Monitor trips & review both uploaded challans</li>
+                <li>Audit flagged slips in the AI Challan Lab</li>
+                <li>Approve verified deliveries & settle owner payments</li>
               </ul>
+              <div className="small muted mono" style={{ background: '#f8fafc', padding: '7px 10px', borderRadius: 8, border: '1px solid #e2e8f0' }}>
+                Demo: dispatch@kalingamines.in / mine123
+              </div>
               <button className="btn btn-primary" onClick={onOpenLogin}>
-                Mining Portal Sign In <ArrowRight size={14} />
+                Depositor Portal Sign In <ArrowRight size={14} />
               </button>
             </div>
 
@@ -263,27 +265,16 @@ export default function LandingPage({ onOpenLogin, onOpenRegister }) {
               <div className="lp-role-icon amber"><Truck size={22} /></div>
               <h3>Truck Owner</h3>
               <ul>
-                <li>Register trucks, capacities & drivers</li>
-                <li>Upload Transport Challan & Weighbridge Slip</li>
-                <li>Track your own completed trips & earnings</li>
-                <li>Check pending payments & export Digital Register</li>
+                <li>Register multiple trucks & their drivers</li>
+                <li>Upload both driver challans & confirm AI details</li>
+                <li>Track trips, submitted challans, earnings & pending pay</li>
+                <li>Export Truck-Wise, Monthly & Full Digital Registers</li>
               </ul>
+              <div className="small muted mono" style={{ background: '#fffbeb', padding: '7px 10px', borderRadius: 8, border: '1px solid #fde68a' }}>
+                Demo: vikram@mohantyfleet.in / owner123
+              </div>
               <button className="btn btn-accent" onClick={onOpenLogin}>
                 Owner Portal Sign In <ArrowRight size={14} />
-              </button>
-            </div>
-
-            <div className="lp-role-card">
-              <div className="lp-role-icon green"><Factory size={22} /></div>
-              <h3>Plant / Receiving</h3>
-              <ul>
-                <li>Confirm incoming truck gate-in arrival</li>
-                <li>Record weighbridge received quantity</li>
-                <li>Confirm unloading with auto-variance checks</li>
-                <li>Report shortages, quality or seal discrepancies</li>
-              </ul>
-              <button className="btn btn-success" onClick={onOpenLogin}>
-                Plant Portal Sign In <ArrowRight size={14} />
               </button>
             </div>
           </div>

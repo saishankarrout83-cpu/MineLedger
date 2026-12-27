@@ -1,13 +1,11 @@
 import React, { useState } from 'react';
-import { Building2, Truck, Factory, ShieldCheck, Sparkles, BookOpenCheck, AlertCircle, Lock } from 'lucide-react';
+import { Building2, Truck, ShieldCheck, Sparkles, BookOpenCheck, AlertCircle, Lock } from 'lucide-react';
 import { api, setToken } from '../api';
 
 const DEMO_ACCOUNTS = [
-  { label: 'Mining Company', sub: 'Kalinga Iron & Minerals', email: 'dispatch@kalingamines.in', pw: 'mine123', role: 'mining_company', icon: Building2 },
+  { label: 'Depositor (Transport Sector)', sub: 'Kalinga Iron & Minerals', email: 'dispatch@kalingamines.in', pw: 'mine123', role: 'mining_company', icon: Building2 },
   { label: 'Truck Owner (1)', sub: 'Mohanty Bulk Transport', email: 'vikram@mohantyfleet.in', pw: 'owner123', role: 'truck_owner', icon: Truck },
   { label: 'Truck Owner (2)', sub: 'Swain Ore Carriers', email: 'santosh@swaincarriers.in', pw: 'owner123', role: 'truck_owner', icon: Truck },
-  { label: 'Plant Gate (1)', sub: 'Paradeep Steel Plant', email: 'gate@paradeepsteel.in', pw: 'plant123', role: 'plant', icon: Factory },
-  { label: 'Plant Gate (2)', sub: 'Kalinganagar Thermal', email: 'receiving@kalinganagarpower.in', pw: 'plant123', role: 'plant', icon: Factory },
 ];
 
 export default function LoginPage({ onAuthenticated, initialMode = 'login', onBack }) {
@@ -39,11 +37,21 @@ export default function LoginPage({ onAuthenticated, initialMode = 'login', onBa
     }
   };
 
-  const quickFill = (acc) => {
+  const quickFill = async (acc) => {
     setMode('login');
     setEmail(acc.email);
     setPassword(acc.pw);
     setError('');
+    setSubmitting(true);
+    try {
+      const res = await api.login(acc.email, acc.pw);
+      setToken(res.token);
+      onAuthenticated(res.user);
+    } catch (err) {
+      setError(err.message || 'Demo sign in failed.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -62,8 +70,9 @@ export default function LoginPage({ onAuthenticated, initialMode = 'login', onBa
           <span>Zero Manual Registers.</span>
         </h1>
         <p className="login-lead">
-          Each stakeholder signs in to their dedicated workspace — Mining Companies manage dispatch & payouts,
-          Truck Owners upload challans & track their own earnings, and Plants verify gate arrivals & unloading.
+          The Depositor passes mineral delivery orders to Truck Owners. Drivers carry and return both
+          the stamped departure challan and the destination delivery slip — Truck Owners upload them
+          online for AI verification, digital register logging, and faster salary payouts.
         </p>
 
         <div className="login-features">
@@ -143,9 +152,8 @@ export default function LoginPage({ onAuthenticated, initialMode = 'login', onBa
                 <div className="form-group" style={{ marginBottom: 11 }}>
                   <label>Account Role</label>
                   <select value={role} onChange={(e) => setRole(e.target.value)} required>
-                    <option value="mining_company">Mining Company / Depositor</option>
+                    <option value="mining_company">Depositor (Mining Transport Sector)</option>
                     <option value="truck_owner">Truck Owner / Fleet Operator</option>
-                    <option value="plant">Plant / Receiving Company</option>
                   </select>
                 </div>
                 <div className="form-grid" style={{ marginBottom: 11 }}>
@@ -195,18 +203,19 @@ export default function LoginPage({ onAuthenticated, initialMode = 'login', onBa
           {mode === 'login' && (
             <div className="demo-box">
               <div className="small" style={{ fontWeight: 700, color: '#475569', marginBottom: 8 }}>
-                Demo Accounts (click to autofill):
+                Sample Role Accounts (click any to sign in directly):
               </div>
               <div className="demo-grid">
                 {DEMO_ACCOUNTS.map((acc) => {
                   const Icon = acc.icon;
                   return (
-                    <button key={acc.email} type="button" className="demo-pill" onClick={() => quickFill(acc)}>
-                      <Icon size={14} />
-                      <div>
-                        <div style={{ fontWeight: 700, fontSize: 12 }}>{acc.label}</div>
+                    <button key={acc.email} type="button" className="demo-pill" disabled={submitting} onClick={() => quickFill(acc)}>
+                      <Icon size={15} />
+                      <div style={{ flex: 1 }}>
+                        <div style={{ fontWeight: 700, fontSize: 12.5 }}>{acc.label} — <span style={{ fontWeight: 500, color: '#64748b' }}>{acc.sub}</span></div>
                         <div className="small muted">{acc.email} • <span className="mono">{acc.pw}</span></div>
                       </div>
+                      <span className="badge amber" style={{ marginLeft: 'auto' }}>Enter →</span>
                     </button>
                   );
                 })}

@@ -118,6 +118,13 @@ export const api = {
       method: 'POST',
     }),
 
+  addQrRecord: (payload) =>
+    request('/qr-registry', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
   approvePayment: (paymentId, payload) =>
     request(`/payments/${paymentId}/approve`, {
       method: 'POST',

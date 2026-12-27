@@ -2,7 +2,6 @@ import React, { useEffect, useState } from 'react';
 import {
   Building2,
   Truck,
-  Factory,
   Sparkles,
   BookOpenCheck,
   RefreshCw,
@@ -16,7 +15,6 @@ import LandingPage from './components/LandingPage';
 import LoginPage from './components/LoginPage';
 import MiningDashboard from './components/MiningDashboard';
 import TruckOwnerDashboard from './components/TruckOwnerDashboard';
-import PlantDashboard from './components/PlantDashboard';
 import AiChallanLab from './components/AiChallanLab';
 import DigitalRegister from './components/DigitalRegister';
 import ChallanDrawer from './components/ChallanDrawer';
@@ -25,7 +23,7 @@ import DualChallanModal from './components/DualChallanModal';
 
 const ROLE_NAV = {
   mining_company: [
-    { id: 'mining', label: 'Mining Company', icon: Building2 },
+    { id: 'mining', label: 'Depositor Dashboard', icon: Building2 },
     { id: 'ai', label: 'AI Challan Lab', icon: Sparkles },
     { id: 'register', label: 'Digital Register', icon: BookOpenCheck },
   ],
@@ -33,21 +31,16 @@ const ROLE_NAV = {
     { id: 'owner', label: 'Truck Owner', icon: Truck },
     { id: 'register', label: 'Digital Register', icon: BookOpenCheck },
   ],
-  plant: [
-    { id: 'plant', label: 'Plant / Receiving', icon: Factory },
-  ],
 };
 
 const ROLE_LABEL = {
-  mining_company: 'Mining Company',
+  mining_company: 'Depositor (Transport Sector)',
   truck_owner: 'Truck Owner',
-  plant: 'Plant / Receiving',
 };
 
 const DEFAULT_VIEW = {
   mining_company: 'mining',
   truck_owner: 'owner',
-  plant: 'plant',
 };
 
 export default function App() {
@@ -172,11 +165,10 @@ export default function App() {
   };
 
   const titles = {
-    mining: ['Mining Company Dashboard', 'Assign trucks, monitor trips, verify AI-checked challans & simulate payouts'],
-    owner: ['Truck Owner Dashboard', 'Your fleet, your challans, AI verification & earnings — no manual registers'],
-    plant: ['Plant / Receiving Dashboard', 'Confirm arrivals, record weighbridge unloading & flag discrepancies'],
-    ai: ['AI Challan Verification Lab', 'Gemini Vision OCR extraction, QR registry check, duplicate & anomaly alerts'],
-    register: ['Digital Register & Export', 'Online replacement for manual paper registers — CSV, Excel & print ready'],
+    mining: ['Depositor Dashboard (Transport Sector)', 'Pass mine orders to truck owners, verify both uploaded challans & release payments'],
+    owner: ['Truck Owner Dashboard', 'Manage trucks & drivers, upload both challans, confirm AI details & track earnings'],
+    ai: ['AI Challan Verification Lab', 'OCR extraction, QR registry check, duplicate blocking & anomaly alerts'],
+    register: ['Digital Register & Reports', 'Full trip ledger, truck-wise & monthly reports — CSV, Excel & print ready'],
   };
 
   return (
@@ -295,18 +287,12 @@ export default function App() {
                 />
               )}
 
-              {activeView === 'plant' && user.role === 'plant' && (
-                <PlantDashboard
-                  data={data}
-                  currentUser={user}
-                  onArrive={(id) => wrap(() => api.plantArrive(id), 'Truck arrival confirmed at plant gate')}
-                  onUnload={(id, payload) => wrap(() => api.plantUnload(id, payload), 'Weighbridge unloading recorded')}
-                  onReportDiscrepancy={(id, payload) => wrap(() => api.reportDiscrepancy(id, payload), 'Discrepancy reported to mining company')}
-                />
-              )}
-
               {activeView === 'ai' && user.role === 'mining_company' && (
-                <AiChallanLab data={data} onOpenChallan={(c) => setSelectedChallan(c)} />
+                <AiChallanLab
+                  data={data}
+                  onOpenChallan={(c) => setSelectedChallan(c)}
+                  onAddQr={(payload) => wrap(() => api.addQrRecord(payload), 'Authorized QR token registered!')}
+                />
               )}
 
               {activeView === 'register' && (user.role === 'mining_company' || user.role === 'truck_owner') && (

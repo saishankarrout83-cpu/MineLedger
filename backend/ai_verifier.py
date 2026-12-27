@@ -56,14 +56,17 @@ def _extract_with_gemini(file_bytes: bytes, file_name: str) -> Optional[Dict[str
 
     prompt = (
         "You are an expert OCR and Indian mining logistics document parser. "
-        "This image is ONE of two real mining documents:\n"
-        "1. TRANSPORT_CHALLAN (e.g., Transport Challan / Consignment Note / Consignee Copy with Challan No, "
-        "Date Time, E-Way Bill, Vehicle No, Consignor mine, Permit No, Pass No, Material, Grade, Gross/Tare/Net Wt in MT, "
-        "Consignee/Destination, Transporter name, QR code, and often a 'RECEIVED' plant stamp).\n"
+        "This image is ONE of two real mining documents (focus ONLY on the primary upright document in the center; "
+        "ignore any rotated secondary slip visible behind or beside it):\n"
+        "1. TRANSPORT_CHALLAN (e.g., Transport Challan / Consignment Note / Consignee Copy with Transporter header, "
+        "slashed Challan No like 'ABC/1226/MINE/0001', Date Time like '23-12-2026 10:11', E-Way Bill, "
+        "Vehicle No like 'XX00X0000' (single or double letter series), Consignor mine, Permit No, Pass No like 'P0000000/01', "
+        "Material, Grade, Gross/Tare/Net Wt in MT, Consignee/Destination, Driver, QR code, and often a diagonal 'RECEIVED' plant stamp overlapping text).\n"
         "2. WEIGHBRIDGE_SLIP (e.g., Plant Receiving / Raw Material By Road weighbridge slip with Gate Entry No, "
         "In Date/Time, Vehicle No, Transporter, Gr Date/Time, Tr Date/Time, Gross/Tare/Net Wt in KG, PO No, HSN Code, "
         "Ch.No (same as Pass No), Ch. Qty in MT, Wb No, Supplier).\n\n"
-        "Read the document even if rotated. Convert ALL weights to MT (divide KG by 1000). "
+        "Read the document even if rotated or partially stamped over. Convert dates to YYYY-MM-DD (e.g. 23-12-2026 -> 2026-12-23). "
+        "Convert ALL weights to MT (divide KG by 1000). "
         "Return ONLY valid JSON with these exact keys (use null if not visible):\n"
         "{\n"
         '  "doc_type": "TRANSPORT_CHALLAN" or "WEIGHBRIDGE_SLIP",\n'
@@ -123,7 +126,12 @@ def _extract_with_gemini(file_bytes: bytes, file_name: str) -> Optional[Dict[str
         parsed = json.loads(text)
         parsed["engine"] = f"Gemini Vision API ({GEMINI_MODEL})"
         return parsed
-    except Exception:
+    except urllib.error.HTTPError as e:
+        err_body = e.read().decode("utf-8", errors="ignore")[:300]
+        print(f"[MineLedger Gemini Vision HTTP {e.code}]: {err_body}")
+        return None
+    except Exception as e:
+        print(f"[MineLedger Gemini Vision Error]: {e}")
         return None
 
 
@@ -206,6 +214,10 @@ def _parse_text_fields(text: str) -> Dict[str, Any]:
     m = re.search(r"(20\d{2}-\d{2}-\d{2})", text)
     if m:
         out["date"] = m.group(1)
+    else:
+        m = re.search(r"\b(\d{2})[-./](\d{2})[-./](20\d{2})\b", text)
+        if m:
+            out["date"] = f"{m.group(3)}-{m.group(2)}-{m.group(1)}"
 
     m = re.search(r"^\s*(?:DESTINATION|CONSIGNEE|PLANT|DELIVERY\s*TO)\s*[:\-]\s*([^\n]+)", text, re.I | re.M)
     if m:

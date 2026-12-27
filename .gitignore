@@ -23,8 +23,9 @@ __pycache__/
 *.sqlite
 *.sqlite3
 
-# Uploaded user files (keep demo sample images)
+# Uploaded user files (keep demo sample images, keep unredacted real samples local)
 backend/uploads/chl_*
+backend/uploads/sample_real_*
 
 # OS / Editor
 .DS_Store

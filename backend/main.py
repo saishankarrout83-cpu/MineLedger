@@ -301,12 +301,12 @@ class TruckCreate(BaseModel):
 
 
 class TripCreate(BaseModel):
-    plant_id: int
+    plant_id: Optional[int] = None
     truck_id: int
     driver_name: Optional[str] = None
     material: str
     origin_mine: str
-    destination_plant: Optional[str] = None
+    destination_plant: str = "Paradeep Steel Plant (Gate-2)"
     expected_challan_no: Optional[str] = None
     dispatched_qty_mt: float
     rate_per_mt: float = 480.0
@@ -333,6 +333,18 @@ class ReviewChallanPayload(BaseModel):
     status: str  # APPROVED | REJECTED
 
 
+class QrRegistryCreate(BaseModel):
+    qr_token: str
+    challan_number: str
+    truck_number: str
+    material: str = "Iron Ore Fines"
+    authorized_qty_mt: float = 25.0
+    origin_mine: str = "Joda East Pit-3"
+    destination_plant: str = "Paradeep Steel Plant (Gate-2)"
+    issued_date: Optional[str] = None
+    authority: str = "State Mining Directorate (Demo Auth)"
+
+
 class PaymentActionPayload(BaseModel):
     deductions: float = 0.0
     payment_mode: str = "SIMULATED_IMPS"
@@ -356,8 +368,8 @@ def login(payload: LoginPayload):
 @app.post("/api/auth/register")
 def register(payload: RegisterPayload):
     email = payload.email.strip().lower()
-    if payload.role not in ("mining_company", "truck_owner", "plant"):
-        raise HTTPException(status_code=400, detail="Role must be mining_company, truck_owner, or plant.")
+    if payload.role not in ("mining_company", "truck_owner"):
+        raise HTTPException(status_code=400, detail="Role must be mining_company (Depositor) or truck_owner.")
     if len(payload.password) < 4:
         raise HTTPException(status_code=400, detail="Password must be at least 4 characters.")
     if db.get_one("users", {"email": email}):
@@ -411,6 +423,48 @@ def bootstrap(authorization: Optional[str] = Header(default=None)):
     return _enrich_state(user)
 
 
+@app.get("/api/trips/search")
+def search_trips(q: str = Query(default=""), authorization: Optional[str] = Header(default=None)):
+    """Server-side role-scoped database search across trips and extracted challan fields."""
+    user = require_user(authorization)
+    state = _enrich_state(user)
+    term = q.strip().lower()
+    if not term:
+        return {"query": q, "count": len(state["trips"]), "trips": state["trips"]}
+
+    matches = []
+    for t in state["trips"]:
+        tc = t.get("transport_challan") or {}
+        wb = t.get("weighbridge_slip") or {}
+        haystack = " ".join(
+            str(v)
+            for v in [
+                t.get("trip_code"),
+                t.get("dispatch_date"),
+                t.get("truck_number"),
+                t.get("owner_name"),
+                t.get("owner_org"),
+                t.get("driver_name"),
+                t.get("material"),
+                t.get("origin_mine"),
+                t.get("destination_plant"),
+                t.get("expected_challan_no"),
+                tc.get("extracted_challan_no"),
+                tc.get("pass_no"),
+                tc.get("permit_no"),
+                wb.get("pass_no"),
+                wb.get("gate_entry_no"),
+                wb.get("po_no"),
+                wb.get("hsn_code"),
+            ]
+            if v
+        ).lower()
+        if term in haystack:
+            matches.append(t)
+
+    return {"query": q, "count": len(matches), "trips": matches}
+
+
 @app.post("/api/trucks")
 def create_truck(payload: TruckCreate, authorization: Optional[str] = Header(default=None)):
     owner = require_user(authorization)
@@ -442,9 +496,10 @@ def create_trip(payload: TripCreate, authorization: Optional[str] = Header(defau
     truck = db.get_one("trucks", {"id": payload.truck_id})
     if not truck:
         raise HTTPException(status_code=404, detail="Truck not found.")
-    plant = db.get_one("users", {"id": payload.plant_id})
-    if not plant or plant["role"] != "plant":
-        raise HTTPException(status_code=404, detail="Plant user not found.")
+    plant = db.get_one("users", {"id": payload.plant_id}) if payload.plant_id else None
+    if not plant:
+        plant_users = db.select("users", {"role": "plant"})
+        plant = plant_users[0] if plant_users else mc
 
     count = db.count("trips")
     trip_code = f"TRP-{1001 + count}"
@@ -456,12 +511,12 @@ def create_trip(payload: TripCreate, authorization: Optional[str] = Header(defau
         {
             "trip_code": trip_code,
             "mining_company_id": mc["id"],
-            "plant_id": payload.plant_id,
+            "plant_id": plant["id"],
             "truck_id": payload.truck_id,
             "driver_name": payload.driver_name or truck["driver_name"],
             "material": payload.material,
             "origin_mine": payload.origin_mine,
-            "destination_plant": payload.destination_plant or plant["organization"],
+            "destination_plant": payload.destination_plant.strip() if payload.destination_plant else plant["organization"],
             "expected_challan_no": expected_chl,
             "dispatched_qty_mt": float(payload.dispatched_qty_mt),
             "rate_per_mt": float(payload.rate_per_mt),
@@ -854,6 +909,32 @@ def get_file(filename: str):
     if not fp.exists():
         raise HTTPException(status_code=404, detail="File not found.")
     return FileResponse(fp)
+
+
+@app.post("/api/qr-registry")
+def add_qr_registry(payload: QrRegistryCreate, authorization: Optional[str] = Header(default=None)):
+    actor = require_user(authorization)
+    require_role(actor, "mining_company")
+    token = payload.qr_token.strip().upper()
+    if db.get_one("qr_registry", {"qr_token": token}):
+        raise HTTPException(status_code=400, detail=f"QR token '{token}' already exists in registry.")
+    rec = db.insert(
+        "qr_registry",
+        {
+            "qr_token": token,
+            "challan_number": payload.challan_number.strip().upper(),
+            "truck_number": payload.truck_number.strip().upper(),
+            "material": payload.material.strip(),
+            "authorized_qty_mt": float(payload.authorized_qty_mt),
+            "origin_mine": payload.origin_mine.strip(),
+            "destination_plant": payload.destination_plant.strip(),
+            "issued_date": payload.issued_date or utcnow_iso()[:10],
+            "authority": payload.authority.strip(),
+            "is_active": True,
+        },
+    )
+    _log(actor["name"], "mining_company", "QR_REGISTERED", f"Added authorized QR token '{token}' for truck {rec['truck_number']}.")
+    return rec
 
 
 @app.get("/api/register/export")

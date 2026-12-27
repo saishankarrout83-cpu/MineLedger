@@ -272,13 +272,39 @@ export default function TruckOwnerDashboard({
               </div>
             </details>
 
-            <div style={{ marginTop: 14, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-              <a className="small" href="/api/files/test_upload_valid_9005.png" target="_blank" rel="noreferrer">
-                Download sample challan PNG
-              </a>
+            <div style={{ marginTop: 14, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span className="small muted">Upload any PNG/JPG/PDF, or test with the samples below</span>
               <button className="btn btn-accent" type="submit" disabled={!file || uploading}>
                 {uploading ? 'Scanning with AI…' : 'Upload & Run AI Check'}
               </button>
+            </div>
+
+            <div
+              style={{
+                marginTop: 14,
+                padding: '10px 12px',
+                borderRadius: 10,
+                background: '#f8fafc',
+                border: '1px solid #e2e8f0',
+              }}
+            >
+              <div className="small" style={{ fontWeight: 700, color: '#334155', marginBottom: 7 }}>
+                Existing Sample Challans (preview / download to test AI):
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                <a className="btn btn-outline btn-sm" href="/api/files/test_upload_valid_9005.png" target="_blank" rel="noreferrer">
+                  Valid Sample (TRP-1005)
+                </a>
+                <a className="btn btn-outline btn-sm" href="/api/files/sample_dual_transport_9006.png" target="_blank" rel="noreferrer">
+                  Transport Challan (TRP-1006)
+                </a>
+                <a className="btn btn-outline btn-sm" href="/api/files/sample_dual_weighbridge_9006.png" target="_blank" rel="noreferrer">
+                  Weighbridge Slip (TRP-1006)
+                </a>
+                <a className="btn btn-outline btn-sm" href="/api/files/sample_9003_flagged.png" target="_blank" rel="noreferrer">
+                  Flagged Mismatch (TRP-1003)
+                </a>
+              </div>
             </div>
           </form>
         </div>

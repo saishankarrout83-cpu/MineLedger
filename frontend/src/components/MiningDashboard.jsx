@@ -9,6 +9,7 @@ import {
   ShieldCheck,
   X,
   CreditCard,
+  Search,
 } from 'lucide-react';
 import { formatINR } from '../api';
 import { DecisionBadge, PaymentBadge, RiskBar, TripStatusBadge, VerdictBadge } from './Badges';
@@ -24,10 +25,11 @@ export default function MiningDashboard({
   onOpenDual,
 }) {
   const [filter, setFilter] = useState('ALL');
+  const [search, setSearch] = useState('');
   const [showAssign, setShowAssign] = useState(false);
   const [form, setForm] = useState({
     truck_id: data.trucks[0]?.id || '',
-    plant_id: data.users.find((u) => u.role === 'plant')?.id || '',
+    destination_plant: 'Paradeep Steel Plant (Gate-2)',
     material: 'Iron Ore Fines',
     origin_mine: 'Joda East Pit-3',
     dispatched_qty_mt: 25.0,
@@ -37,18 +39,37 @@ export default function MiningDashboard({
   });
 
   const filteredTrips = data.trips.filter((t) => {
-    if (filter === 'ALL') return true;
-    if (filter === 'FLAGGED') return t.has_flagged_challan || t.status === 'DISCREPANCY';
-    return t.status === filter;
+    if (filter === 'FLAGGED' && !(t.has_flagged_challan || t.status === 'DISCREPANCY')) return false;
+    if (filter !== 'ALL' && filter !== 'FLAGGED' && t.status !== filter) return false;
+    const q = search.trim().toLowerCase();
+    if (!q) return true;
+    const hay = [
+      t.trip_code,
+      t.dispatch_date,
+      t.truck_number,
+      t.owner_name,
+      t.owner_org,
+      t.driver_name,
+      t.material,
+      t.origin_mine,
+      t.destination_plant,
+      t.expected_challan_no,
+      t.transport_challan?.pass_no,
+      t.weighbridge_slip?.pass_no,
+      t.weighbridge_slip?.gate_entry_no,
+      t.weighbridge_slip?.po_no,
+    ]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase();
+    return hay.includes(q);
   });
 
   const handleAssignSubmit = async (e) => {
     e.preventDefault();
     await onCreateTrip({
       ...form,
-      mining_company_id: currentUser.id,
       truck_id: Number(form.truck_id),
-      plant_id: Number(form.plant_id),
       dispatched_qty_mt: Number(form.dispatched_qty_mt),
       rate_per_mt: Number(form.rate_per_mt),
     });
@@ -101,6 +122,15 @@ export default function MiningDashboard({
             <div className="small muted">Assign trucks, review AI-verified challans, approve deliveries, and manage payouts</div>
           </div>
           <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+            <div style={{ position: 'relative' }}>
+              <Search size={14} style={{ position: 'absolute', left: 9, top: '50%', transform: 'translateY(-50%)', color: '#64748b' }} />
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search trip, challan, pass, truck, owner…"
+                style={{ paddingLeft: 28, width: 250 }}
+              />
+            </div>
             <div className="pill-tabs">
               {['ALL', 'ASSIGNED', 'ARRIVED_PLANT', 'UNLOADED', 'DISCREPANCY', 'VERIFIED', 'PAID', 'FLAGGED'].map((f) => (
                 <button key={f} className={`pill-tab ${filter === f ? 'active' : ''}`} onClick={() => setFilter(f)}>
@@ -287,11 +317,12 @@ export default function MiningDashboard({
                   </div>
                   <div className="form-group">
                     <label>Destination Plant</label>
-                    <select value={form.plant_id} onChange={(e) => setForm({ ...form, plant_id: e.target.value })} required>
-                      {data.users.filter((u) => u.role === 'plant').map((pl) => (
-                        <option key={pl.id} value={pl.id}>{pl.organization}</option>
-                      ))}
-                    </select>
+                    <input
+                      value={form.destination_plant}
+                      onChange={(e) => setForm({ ...form, destination_plant: e.target.value })}
+                      placeholder="e.g. Jindal Steel & Power Ltd., Barbil"
+                      required
+                    />
                   </div>
                   <div className="form-group">
                     <label>Material / Ore</label>
