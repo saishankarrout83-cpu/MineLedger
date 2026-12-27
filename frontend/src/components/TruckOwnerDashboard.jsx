@@ -1,6 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { Truck, UploadCloud, IndianRupee, Clock, Plus, X, Sparkles, Eye, Search, Send } from 'lucide-react';
-import { formatINR } from '../api';
+import { api, formatINR } from '../api';
 import { DecisionBadge, PaymentBadge, TripStatusBadge, VerdictBadge } from './Badges';
 
 function getSubmissionState(trip) {
@@ -292,16 +292,16 @@ export default function TruckOwnerDashboard({
                 Existing Sample Challans (preview / download to test AI):
               </div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                <a className="btn btn-outline btn-sm" href="/api/files/test_upload_valid_9005.png" target="_blank" rel="noreferrer">
+                <a className="btn btn-outline btn-sm" href={api.fileUrl('test_upload_valid_9005.png')} target="_blank" rel="noreferrer">
                   Valid Sample (TRP-1005)
                 </a>
-                <a className="btn btn-outline btn-sm" href="/api/files/sample_dual_transport_9006.png" target="_blank" rel="noreferrer">
+                <a className="btn btn-outline btn-sm" href={api.fileUrl('sample_dual_transport_9006.png')} target="_blank" rel="noreferrer">
                   Transport Challan (TRP-1006)
                 </a>
-                <a className="btn btn-outline btn-sm" href="/api/files/sample_dual_weighbridge_9006.png" target="_blank" rel="noreferrer">
+                <a className="btn btn-outline btn-sm" href={api.fileUrl('sample_dual_weighbridge_9006.png')} target="_blank" rel="noreferrer">
                   Weighbridge Slip (TRP-1006)
                 </a>
-                <a className="btn btn-outline btn-sm" href="/api/files/sample_9003_flagged.png" target="_blank" rel="noreferrer">
+                <a className="btn btn-outline btn-sm" href={api.fileUrl('sample_9003_flagged.png')} target="_blank" rel="noreferrer">
                   Flagged Mismatch (TRP-1003)
                 </a>
               </div>
