@@ -571,9 +571,41 @@ def ensure_demo_passwords():
             db.update("users", u["id"], {"password_hash": hash_password(raw_pw)})
 
 
+def ensure_demo_drivers():
+    """Safely seeds linked truck_driver accounts so drivers have their own simple upload portal."""
+    drivers = [
+        {
+            "name": "Ramesh Naik",
+            "email": "ramesh@mohantyfleet.in",
+            "role": "truck_driver",
+            "organization": "Mohanty Bulk Transport",
+            "phone": "+91 99371 22011",
+        },
+        {
+            "name": "Dinesh Munda",
+            "email": "dinesh@swaincarriers.in",
+            "role": "truck_driver",
+            "organization": "Swain Ore Carriers",
+            "phone": "+91 94311 55409",
+        },
+    ]
+    for drv in drivers:
+        existing = db.get_one("users", {"email": drv["email"]})
+        if existing:
+            if not existing.get("password_hash"):
+                db.update("users", existing["id"], {"password_hash": hash_password(DEMO_PASSWORDS[drv["email"]])})
+            continue
+        try:
+            db.insert("users", {**drv, "password_hash": hash_password(DEMO_PASSWORDS[drv["email"]])})
+        except Exception as e:
+            # Safe on live Supabase if CHECK constraint on users.role hasn't been widened yet
+            print(f"[Seed] Skipping driver {drv['email']} (run ALTER TABLE users role constraint in Supabase): {e}")
+
+
 def seed_if_empty():
     if db.count("users") > 0:
         ensure_demo_passwords()
+        ensure_demo_drivers()
         ensure_dual_challan_sample()
         return
 
@@ -982,4 +1014,5 @@ def seed_if_empty():
             "activity_logs",
             {"actor_name": actor, "actor_role": role, "action": action, "summary": summary, "trip_id": tid},
         )
+    ensure_demo_drivers()
     ensure_dual_challan_sample()

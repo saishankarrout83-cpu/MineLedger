@@ -269,7 +269,20 @@ def _enrich_state(current_user: Dict[str, Any]) -> Dict[str, Any]:
         )
 
     # ---- Strict role-based data scoping ----
-    if role == "truck_owner":
+    if role == "truck_driver":
+        owner_orgs = {current_user.get("organization", "").strip().lower()}
+        scoped_trucks = [
+            t for t in enriched_trucks if (t.get("owner_org") or "").strip().lower() in owner_orgs
+        ]
+        scoped_challans = [c for c in enriched_challans if c["uploaded_by_id"] == uid]
+        scoped_trips = []
+        scoped_payments = []
+        scoped_discs = []
+        scoped_logs = [l for l in logs if l.get("actor_name") == current_user["name"]]
+        scoped_batches = []
+        scoped_qr = []
+        scoped_users = [sanitize_user(current_user)]
+    elif role == "truck_owner":
         scoped_trucks = [t for t in enriched_trucks if t["owner_id"] == uid]
         scoped_trips = [t for t in enriched_trips if t["owner_id"] == uid]
         trip_ids = {t["id"] for t in scoped_trips}
@@ -327,6 +340,20 @@ def _enrich_state(current_user: Dict[str, Any]) -> Dict[str, Any]:
         for t in scoped_trips:
             t["shared_with_depositor"] = True
 
+    driver_uploads = [c for c in scoped_challans if c.get("review_status") == "DRIVER_UPLOADED"]
+    # For owner register table, hide placeholder unextracted trips so only real extracted/existing trips appear
+    if role == "truck_owner":
+        pending_trip_ids = {c["trip_id"] for c in driver_uploads}
+        scoped_trips = [t for t in scoped_trips if not (t["id"] in pending_trip_ids and t.get("challan_count", 0) == 1 and t.get("notes", "").startswith("Uploaded by driver"))]
+
+    # List owner's driver accounts
+    owner_drivers = []
+    if role == "truck_owner":
+        my_org = (current_user.get("organization") or "").strip().lower()
+        owner_drivers = [
+            u for u in users if u.get("role") == "truck_driver" and (u.get("organization") or "").strip().lower() == my_org
+        ]
+
     stats = {
         "total_trips": len(scoped_trips),
         "active_trips": sum(1 for t in scoped_trips if t["status"] in ("ASSIGNED", "IN_TRANSIT", "ARRIVED_PLANT", "UNLOADED")),
@@ -353,6 +380,8 @@ def _enrich_state(current_user: Dict[str, Any]) -> Dict[str, Any]:
         "trucks": scoped_trucks,
         "trips": scoped_trips,
         "challans": scoped_challans,
+        "driver_uploads": driver_uploads,
+        "drivers": owner_drivers,
         "payments": scoped_payments,
         "discrepancies": scoped_discs,
         "batches": scoped_batches,
@@ -471,6 +500,17 @@ class BatchPayPayload(BaseModel):
     notes: Optional[str] = None
 
 
+class BulkRatePayload(BaseModel):
+    rate_per_mt: float
+
+
+class DriverCreatePayload(BaseModel):
+    name: str
+    email: str
+    password: str
+    phone: Optional[str] = None
+
+
 class PaymentActionPayload(BaseModel):
     deductions: float = 0.0
     payment_mode: str = "SIMULATED_IMPS"
@@ -494,8 +534,8 @@ def login(payload: LoginPayload):
 @app.post("/api/auth/register")
 def register(payload: RegisterPayload):
     email = payload.email.strip().lower()
-    if payload.role not in ("mining_company", "truck_owner"):
-        raise HTTPException(status_code=400, detail="Role must be mining_company (Depositor) or truck_owner.")
+    if payload.role not in ("mining_company", "truck_owner", "truck_driver"):
+        raise HTTPException(status_code=400, detail="Role must be truck_driver, truck_owner, or mining_company.")
     if len(payload.password) < 4:
         raise HTTPException(status_code=400, detail="Password must be at least 4 characters.")
     if db.get_one("users", {"email": email}):
@@ -830,6 +870,286 @@ def approve_delivery(trip_id: int, authorization: Optional[str] = Header(default
         )
     _log(actor["name"], "mining_company", "DELIVERY_APPROVED", f"Approved delivery for {trip['trip_code']} (Payable: ₹{gross:,.2f}).", trip_id)
     return {"trip_id": trip_id, "status": "VERIFIED", "payment": existing_pay}
+
+
+@app.post("/api/owners/drivers")
+def create_driver_account(payload: DriverCreatePayload, authorization: Optional[str] = Header(default=None)):
+    """Truck owner creates a login account for one of their truck drivers."""
+    owner = require_user(authorization)
+    require_role(owner, "truck_owner")
+    email = payload.email.strip().lower()
+    if db.get_one("users", {"email": email}):
+        raise HTTPException(status_code=400, detail="An account with this email already exists.")
+    driver = db.insert(
+        "users",
+        {
+            "name": payload.name.strip(),
+            "email": email,
+            "role": "truck_driver",
+            "organization": owner["organization"],
+            "phone": payload.phone,
+            "password_hash": hash_password(payload.password),
+        },
+    )
+    _log(owner["name"], "truck_owner", "DRIVER_ADDED", f"Added driver login {driver['name']} ({email}).")
+    return sanitize_user(driver)
+
+
+@app.post("/api/driver/upload")
+async def driver_upload_challan(
+    file: UploadFile = File(...),
+    truck_id: Optional[int] = Form(None),
+    note: Optional[str] = Form(None),
+    authorization: Optional[str] = Header(default=None),
+):
+    """
+    Truck Driver ONLY uploads a photo of a challan.
+    No AI runs here — it queues cleanly on the Truck Owner's dashboard
+    for the owner to run AI extraction.
+    """
+    driver = require_user(authorization)
+    require_role(driver, "truck_driver")
+
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="Uploaded photo is empty.")
+
+    file_hash = sha256_bytes(data)
+    safe_name = f"drv_{driver['id']}_{file_hash[:8]}_{_safe_filename(file.filename)}"
+    fp = UPLOADS_DIR / safe_name
+    fp.write_bytes(data)
+
+    # Locate linked truck owner via matching fleet organization
+    owners = db.select("users", {"role": "truck_owner"})
+    owner = next(
+        (o for o in owners if (o.get("organization") or "").strip().lower() == (driver.get("organization") or "").strip().lower()),
+        owners[0] if owners else None,
+    )
+    if not owner:
+        raise HTTPException(status_code=400, detail="No matching Truck Owner found for your fleet.")
+
+    owner_trucks = db.select("trucks", {"owner_id": owner["id"]})
+    truck = None
+    if truck_id:
+        truck = next((t for t in owner_trucks if t["id"] == truck_id), None)
+    if not truck:
+        truck = next(
+            (t for t in owner_trucks if (t.get("driver_name") or "").strip().lower() == driver["name"].strip().lower()),
+            owner_trucks[0] if owner_trucks else None,
+        )
+    if not truck:
+        raise HTTPException(status_code=400, detail="Your Truck Owner needs to add a truck first.")
+
+    depositors = db.select("users", {"role": "mining_company"})
+    depositor = depositors[0] if depositors else owner
+    plants = db.select("users", {"role": "plant"})
+    plant_ref = plants[0] if plants else depositor
+
+    base_code = f"TRP-{1001 + db.count('trips')}"
+    trip_code = base_code
+    if db.get_one("trips", {"trip_code": trip_code}):
+        trip_code = f"{base_code}-{random.randint(10, 99)}"
+
+    trip = db.insert(
+        "trips",
+        {
+            "trip_code": trip_code,
+            "mining_company_id": depositor["id"],
+            "plant_id": plant_ref["id"],
+            "truck_id": truck["id"],
+            "driver_name": driver["name"],
+            "material": "Pending AI Scan",
+            "origin_mine": "Pending AI Scan",
+            "destination_plant": "Pending AI Scan",
+            "expected_challan_no": "PENDING",
+            "dispatched_qty_mt": 0.0,
+            "received_qty_mt": 0.0,
+            "rate_per_mt": 480.0,
+            "status": "ASSIGNED",
+            "dispatch_date": utcnow_iso()[:10],
+            "notes": f"Uploaded by driver {driver['name']}" + (f" — {note.strip()}" if note and note.strip() else ""),
+        },
+    )
+
+    chl = db.insert(
+        "challans",
+        {
+            "trip_id": trip["id"],
+            "stage": "RECEIVED_STAMPED",
+            "uploaded_by_id": driver["id"],
+            "file_name": file.filename or safe_name,
+            "stored_path": safe_name,
+            "file_sha256": file_hash,
+            "raw_text": note.strip() if note else "",
+            "doc_type": "TRANSPORT_CHALLAN",
+            "qr_status": "NOT_PRESENT",
+            "duplicate_detected": False,
+            "assignment_match_score": 0,
+            "ocr_confidence": 0.0,
+            "risk_score": 0,
+            "ai_verdict": "AUTO_CLEAR",
+            "anomalies_json": "[]",
+            "comparison_json": "{}",
+            "extraction_engine": "Pending Owner AI Scan",
+            "review_status": "DRIVER_UPLOADED",
+        },
+    )
+
+    _log(driver["name"], "truck_driver", "DRIVER_PHOTO_UPLOADED", f"Uploaded challan photo '{file.filename}' for {truck['registration_number']}.", trip["id"])
+    return {
+        "id": chl["id"],
+        "trip_id": trip["id"],
+        "trip_code": trip["trip_code"],
+        "file_name": chl["file_name"],
+        "file_url": f"/api/files/{safe_name}",
+        "truck_number": truck["registration_number"],
+        "status": "DRIVER_UPLOADED",
+    }
+
+
+@app.post("/api/challans/{challan_id}/extract")
+def owner_extract_challan(challan_id: int, authorization: Optional[str] = Header(default=None)):
+    """
+    Truck Owner triggers AI OCR extraction on a photo uploaded by their driver.
+    Reads Date of Delivery, From, To, Trip/Challan No., Gross Wt (MT), Net Wt (MT), Truck No.
+    and saves them into the owner's Digital Register & billing database.
+    """
+    owner = require_user(authorization)
+    require_role(owner, "truck_owner")
+
+    chl = db.get_one("challans", {"id": challan_id})
+    if not chl:
+        raise HTTPException(status_code=404, detail="Challan photo not found.")
+    trip = db.get_one("trips", {"id": chl["trip_id"]})
+    truck = db.get_one("trucks", {"id": trip["truck_id"]}) if trip else None
+    if not trip or not truck or truck["owner_id"] != owner["id"]:
+        raise HTTPException(status_code=403, detail="Not authorized to scan this challan.")
+
+    fp = UPLOADS_DIR / Path(chl["stored_path"]).name
+    if not fp.exists():
+        raise HTTPException(status_code=404, detail="Stored challan image file not found.")
+    data = fp.read_bytes()
+
+    fallback_trip = {
+        "trip_code": trip["trip_code"],
+        "truck_number": truck["registration_number"],
+        "expected_challan_no": f"CHL-{trip['trip_code'].replace('TRP-', '')}",
+        "dispatched_qty_mt": 25.0,
+        "dispatch_date": trip.get("dispatch_date") or utcnow_iso()[:10],
+        "origin_mine": "Mine Origin",
+        "destination_plant": "Destination Plant",
+        "material": "Mineral Ore",
+    }
+
+    extracted = extract_challan_fields(
+        file_path=fp,
+        file_bytes=data,
+        file_name=chl["file_name"],
+        trip=fallback_trip,
+        stage="RECEIVED_STAMPED",
+    )
+
+    delivery_date = extracted.get("date") or trip.get("dispatch_date") or utcnow_iso()[:10]
+    origin_place = extracted.get("origin") or "Mine Origin"
+    dest_place = extracted.get("destination") or "Destination Plant"
+    ext_trip_no = (
+        extracted.get("trip_number")
+        or extracted.get("challan_number")
+        or extracted.get("pass_no")
+        or trip["trip_code"]
+    )
+    gross_wt = extracted.get("gross_wt_mt")
+    net_wt = extracted.get("net_wt_mt") or extracted.get("quantity_mt")
+    recorded_wt = float(gross_wt if gross_wt is not None else (net_wt if net_wt is not None else 0.0))
+
+    db.update(
+        "challans",
+        challan_id,
+        {
+            "raw_text": extracted.get("raw_text") or "",
+            "extracted_challan_no": ext_trip_no,
+            "extracted_truck_no": extracted.get("truck_number") or truck["registration_number"],
+            "extracted_qty_mt": recorded_wt,
+            "extracted_date": delivery_date,
+            "extracted_destination": dest_place,
+            "extracted_material": extracted.get("material") or "Mineral Ore",
+            "extracted_qr_token": extracted.get("qr_token"),
+            "has_received_stamp": bool(extracted.get("has_received_stamp")),
+            "doc_type": extracted.get("doc_type") or "TRANSPORT_CHALLAN",
+            "pass_no": extracted.get("pass_no"),
+            "permit_no": extracted.get("permit_no"),
+            "eway_bill": extracted.get("eway_bill"),
+            "transporter_name": extracted.get("transporter_name"),
+            "grade": extracted.get("grade"),
+            "gross_wt_mt": gross_wt if gross_wt is not None else recorded_wt,
+            "tare_wt_mt": extracted.get("tare_wt_mt"),
+            "net_wt_mt": net_wt,
+            "gate_entry_no": extracted.get("gate_entry_no"),
+            "po_no": extracted.get("po_no"),
+            "hsn_code": extracted.get("hsn_code"),
+            "wb_no": extracted.get("wb_no"),
+            "ocr_confidence": float(extracted.get("confidence") or 0.92),
+            "extraction_engine": extracted.get("engine") or "Gemini Vision API",
+            "review_status": "EXTRACTED",
+        },
+    )
+
+    db.update(
+        "trips",
+        trip["id"],
+        {
+            "material": extracted.get("material") or "Mineral Ore",
+            "origin_mine": origin_place,
+            "destination_plant": dest_place,
+            "expected_challan_no": ext_trip_no,
+            "dispatched_qty_mt": recorded_wt,
+            "received_qty_mt": float(net_wt) if net_wt is not None else recorded_wt,
+            "status": "UNLOADED",
+            "dispatch_date": delivery_date,
+            "notes": f"Extracted from driver photo ({chl['file_name']})",
+        },
+    )
+
+    _log(
+        owner["name"],
+        "truck_owner",
+        "AI_DETAILS_EXTRACTED",
+        f"Extracted {ext_trip_no}: {delivery_date} | {origin_place} -> {dest_place} | Gross {recorded_wt:.2f} MT.",
+        trip["id"],
+    )
+
+    return {
+        "challan_id": challan_id,
+        "trip_id": trip["id"],
+        "trip_code": trip["trip_code"],
+        "engine": extracted.get("engine"),
+        "extracted_record": {
+            "date_of_delivery": delivery_date,
+            "origin": origin_place,
+            "destination": dest_place,
+            "trip_number": ext_trip_no,
+            "gross_weight_mt": round(recorded_wt, 3),
+            "net_weight_mt": round(float(net_wt), 3) if net_wt is not None else None,
+            "truck_number": extracted.get("truck_number") or truck["registration_number"],
+        },
+    }
+
+
+@app.post("/api/trips/bulk-rate")
+def update_bulk_rate(payload: BulkRatePayload, authorization: Optional[str] = Header(default=None)):
+    """Updates rate_per_mt for all trips owned by the logged-in Truck Owner."""
+    owner = require_user(authorization)
+    require_role(owner, "truck_owner")
+    rate = float(payload.rate_per_mt)
+    if rate <= 0:
+        raise HTTPException(status_code=400, detail="Rate per MT must be greater than zero.")
+    owner_truck_ids = {t["id"] for t in db.select("trucks", {"owner_id": owner["id"]})}
+    updated = 0
+    for tr in db.select("trips"):
+        if tr["truck_id"] in owner_truck_ids and tr.get("status") != "PAID":
+            db.update("trips", tr["id"], {"rate_per_mt": rate})
+            updated += 1
+    return {"updated": updated, "rate_per_mt": rate}
 
 
 @app.post("/api/challans/scan-to-register")

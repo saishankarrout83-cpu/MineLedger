@@ -1,0 +1,165 @@
+import React, { useRef, useState } from 'react';
+import { Camera, UploadCloud, CheckCircle2, Clock, Eye } from 'lucide-react';
+import { api, formatDate } from '../api';
+
+export default function DriverDashboard({ data, currentUser, onUpload, onOpenChallan }) {
+  const [selectedTruckId, setSelectedTruckId] = useState(data.trucks[0]?.id || '');
+  const [note, setNote] = useState('');
+  const [file, setFile] = useState(null);
+  const [preview, setPreview] = useState(null);
+  const [drag, setDrag] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const fileRef = useRef();
+
+  const pickFile = (f) => {
+    setFile(f);
+    if (f && f.type.startsWith('image/')) {
+      const url = URL.createObjectURL(f);
+      setPreview(url);
+    } else {
+      setPreview(null);
+    }
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (!file) return;
+    setUploading(true);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      if (selectedTruckId) fd.append('truck_id', String(selectedTruckId));
+      if (note.trim()) fd.append('note', note.trim());
+      const res = await onUpload(fd);
+      if (res) {
+        setFile(null);
+        setPreview(null);
+        setNote('');
+      }
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const uploads = data.challans || [];
+
+  return (
+    <div className="clean-narrow">
+      <div className="clean-card" style={{ marginBottom: 24 }}>
+        <div className="clean-card-head">
+          <div>
+            <h2>Upload Challan Photo</h2>
+            <p>Take a photo or choose a challan image — it goes straight to your Truck Owner.</p>
+          </div>
+        </div>
+
+        <form className="clean-card-body" onSubmit={handleSubmit}>
+          <div className="form-group" style={{ marginBottom: 16 }}>
+            <label>Your Truck</label>
+            <select value={selectedTruckId} onChange={(e) => setSelectedTruckId(e.target.value)}>
+              {data.trucks.map((tr) => (
+                <option key={tr.id} value={tr.id}>
+                  {tr.registration_number} — {tr.vehicle_type}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div
+            className={`clean-dropzone ${drag ? 'drag' : ''}`}
+            onClick={() => fileRef.current?.click()}
+            onDragOver={(e) => { e.preventDefault(); setDrag(true); }}
+            onDragLeave={() => setDrag(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDrag(false);
+              if (e.dataTransfer.files?.[0]) pickFile(e.dataTransfer.files[0]);
+            }}
+          >
+            <input
+              ref={fileRef}
+              type="file"
+              accept="image/*,.pdf"
+              capture="environment"
+              hidden
+              onChange={(e) => pickFile(e.target.files?.[0] || null)}
+            />
+            {preview ? (
+              <img src={preview} alt="Preview" className="clean-preview-img" />
+            ) : (
+              <>
+                <div className="clean-drop-icon">
+                  <Camera size={24} />
+                </div>
+                <div className="clean-drop-title">
+                  {file ? file.name : 'Tap to take a photo or choose file'}
+                </div>
+                <div className="clean-drop-sub">JPG, PNG, or PDF</div>
+              </>
+            )}
+          </div>
+
+          <div className="form-group" style={{ marginTop: 16, marginBottom: 20 }}>
+            <label>Short Note (optional)</label>
+            <input
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              placeholder="e.g. Departure challan or stamped copy"
+            />
+          </div>
+
+          <button
+            className="min-btn-amber"
+            style={{ width: '100%', justifyContent: 'center', padding: '13px 18px', fontSize: 15 }}
+            type="submit"
+            disabled={!file || uploading}
+          >
+            <UploadCloud size={17} />
+            {uploading ? 'Sending to Truck Owner…' : 'Send Challan Photo to Owner'}
+          </button>
+        </form>
+      </div>
+
+      <div className="clean-card">
+        <div className="clean-card-head">
+          <div>
+            <h2>My Uploaded Challans ({uploads.length})</h2>
+            <p>Track photos you have sent to {currentUser.organization}.</p>
+          </div>
+        </div>
+
+        {uploads.length === 0 ? (
+          <div className="clean-empty">No challan photos uploaded yet.</div>
+        ) : (
+          <div className="clean-upload-list">
+            {uploads.map((c) => {
+              const extracted = c.review_status !== 'DRIVER_UPLOADED';
+              return (
+                <div key={c.id} className="clean-upload-row">
+                  <img
+                    src={api.fileUrl(c.file_url || c.stored_path)}
+                    alt={c.file_name}
+                    className="clean-thumb"
+                  />
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div className="clean-row-title">{c.file_name}</div>
+                    <div className="clean-row-sub">
+                      {formatDate(c.created_at)}
+                      {c.raw_text ? ` • ${c.raw_text}` : ''}
+                    </div>
+                  </div>
+                  <span className={`clean-pill ${extracted ? 'green' : 'amber'}`}>
+                    {extracted ? <><CheckCircle2 size={13} /> Processed</> : <><Clock size={13} /> Sent to Owner</>}
+                  </span>
+                  <button className="btn btn-outline btn-sm" onClick={() => onOpenChallan(c)}>
+                    <Eye size={13} /> View
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

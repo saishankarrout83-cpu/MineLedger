@@ -11,7 +11,7 @@ create table if not exists public.users (
   id bigserial primary key,
   name text not null,
   email text not null unique,
-  role text not null check (role in ('mining_company', 'truck_owner', 'plant')),
+  role text not null check (role in ('mining_company', 'truck_owner', 'truck_driver', 'plant')),
   organization text not null,
   phone text,
   password_hash text,

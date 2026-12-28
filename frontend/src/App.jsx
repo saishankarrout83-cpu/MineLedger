@@ -1,57 +1,26 @@
 import React, { useEffect, useState } from 'react';
-import {
-  Building2,
-  Truck,
-  Sparkles,
-  BookOpenCheck,
-  RefreshCw,
-  Database,
-  CheckCircle2,
-  AlertCircle,
-  LogOut,
-} from 'lucide-react';
+import { Truck, LogOut, RefreshCw, CheckCircle2, AlertCircle } from 'lucide-react';
 import { api, getToken, setToken } from './api';
 import LandingPage from './components/LandingPage';
 import LoginPage from './components/LoginPage';
-import MiningDashboard from './components/MiningDashboard';
-import TruckOwnerDashboard from './components/TruckOwnerDashboard';
-import DigitalRegister from './components/DigitalRegister';
+import DriverDashboard from './components/DriverDashboard';
+import OwnerDashboard from './components/OwnerDashboard';
 import ChallanDrawer from './components/ChallanDrawer';
-import PaymentFlowModal from './components/PaymentFlowModal';
-import BatchBillingModal from './components/BatchBillingModal';
-
-const ROLE_NAV = {
-  mining_company: [
-    { id: 'mining', label: 'Depositor Dashboard', icon: Building2 },
-    { id: 'register', label: 'Digital Register', icon: BookOpenCheck },
-  ],
-  truck_owner: [
-    { id: 'owner', label: 'Truck Owner', icon: Truck },
-    { id: 'register', label: 'Digital Register', icon: BookOpenCheck },
-  ],
-};
 
 const ROLE_LABEL = {
-  mining_company: 'Depositor (Transport Sector)',
   truck_owner: 'Truck Owner',
-};
-
-const DEFAULT_VIEW = {
-  mining_company: 'mining',
-  truck_owner: 'owner',
+  truck_driver: 'Truck Driver',
+  mining_company: 'Depositor',
 };
 
 export default function App() {
   const [user, setUser] = useState(null);
   const [authChecked, setAuthChecked] = useState(false);
   const [authScreen, setAuthScreen] = useState('landing'); // landing | login | register
-  const [view, setView] = useState('mining');
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [selectedChallan, setSelectedChallan] = useState(null);
-  const [selectedPayment, setSelectedPayment] = useState(null);
-  const [selectedBatch, setSelectedBatch] = useState(null);
   const [toast, setToast] = useState(null);
 
   const showToast = (msg, type = 'success') => {
@@ -72,7 +41,7 @@ export default function App() {
         setUser(null);
         setData(null);
       } else {
-        setError(e.message || 'Unable to connect to FastAPI backend.');
+        setError(e.message || 'Unable to connect to backend.');
       }
     } finally {
       setLoading(false);
@@ -88,7 +57,6 @@ export default function App() {
       try {
         const res = await api.me();
         setUser(res.user);
-        setView(DEFAULT_VIEW[res.user.role] || 'mining');
         await loadData();
       } catch {
         setToken('');
@@ -102,9 +70,7 @@ export default function App() {
 
   const handleAuthenticated = async (loggedInUser) => {
     setUser(loggedInUser);
-    setView(DEFAULT_VIEW[loggedInUser.role] || 'mining');
     setSelectedChallan(null);
-    setSelectedPayment(null);
     await loadData();
   };
 
@@ -118,14 +84,25 @@ export default function App() {
     setUser(null);
     setData(null);
     setSelectedChallan(null);
-    setSelectedPayment(null);
-    setSelectedBatch(null);
+    setAuthScreen('landing');
+  };
+
+  const wrap = async (fn, successMsg) => {
+    try {
+      const res = await fn();
+      await loadData();
+      if (successMsg) showToast(successMsg, 'success');
+      return res;
+    } catch (e) {
+      showToast(e.message || 'Something went wrong', 'error');
+      return null;
+    }
   };
 
   if (!authChecked) {
     return (
-      <div className="login-shell" style={{ placeItems: 'center', display: 'grid' }}>
-        <div style={{ color: '#e2e8f0', fontSize: 15 }}>Loading MineLedger…</div>
+      <div className="simple-auth-shell">
+        <div className="muted">Loading MineLedger…</div>
       </div>
     );
   }
@@ -148,194 +125,89 @@ export default function App() {
     );
   }
 
-  const allowedNav = ROLE_NAV[user.role] || [];
-  const activeView = allowedNav.some((n) => n.id === view) ? view : DEFAULT_VIEW[user.role];
-
-  const wrap = async (fn, successMsg) => {
-    try {
-      const res = await fn();
-      await loadData();
-      if (successMsg) showToast(successMsg, 'success');
-      return res;
-    } catch (e) {
-      showToast(e.message || 'Action failed', 'error');
-      return null;
-    }
-  };
-
-  const titles = {
-    mining: ['Depositor Dashboard', 'Review sent registers, auto-calculate billing & pay truck owners'],
-    owner: ['Truck Owner Dashboard', 'Scan challans to auto-log trips, manage trucks & send registers'],
-    register: ['Digital Register & Reports', 'Full trip log, truck-wise & monthly reports — CSV, Excel & print ready'],
-  };
-
   return (
-    <div className="app-shell">
-      <aside className="sidebar">
-        <div className="brand">
-          <div className="brand-mark">ML</div>
-          <div>
-            <div className="brand-title">MineLedger</div>
-            <div className="brand-sub">{ROLE_LABEL[user.role] || user.role} Portal</div>
+    <div className="clean-shell">
+      <header className="no-print clean-header">
+        <div className="clean-container clean-header-inner">
+          <div className="min-brand">
+            <div className="min-brand-icon">
+              <Truck size={18} strokeWidth={2.2} />
+            </div>
+            <div>
+              <div className="min-brand-text" style={{ fontSize: 18 }}>
+                Mine<span>Ledger</span>
+              </div>
+            </div>
           </div>
-        </div>
 
-        <div className="nav-section-label">Your Workspace</div>
-        {allowedNav.map((item) => {
-          const Icon = item.icon;
-          return (
-            <button
-              key={item.id}
-              className={`nav-item ${activeView === item.id ? 'active' : ''}`}
-              onClick={() => setView(item.id)}
-            >
-              <Icon size={17} />
-              <span>{item.label}</span>
-            </button>
-          );
-        })}
-
-        <div className="sidebar-footer">
-          <div className="sys-pill" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 2 }}>
-            <div style={{ fontWeight: 700, color: '#fff' }}>{user.name}</div>
-            <div style={{ fontSize: 11, color: '#94a3b8' }}>{user.organization}</div>
-          </div>
-          <div className="sys-pill">
-            <span className={`dot ${data?.system?.database_mode === 'supabase' ? 'green' : 'amber'}`} />
-            <Database size={13} />
-            <span>{data?.system?.database_mode === 'supabase' ? 'Supabase Postgres' : 'Local SQLite Fallback'}</span>
-          </div>
-          <div className="sys-pill">
-            <span className={`dot ${data?.system?.gemini_live ? 'green' : 'amber'}`} />
-            <Sparkles size={13} />
-            <span>{data?.system?.gemini_live ? 'Challan Extractor Live' : 'Extractor Demo Mode'}</span>
-          </div>
-          <button className="nav-item" style={{ marginTop: 4, color: '#fca5a5' }} onClick={handleLogout}>
-            <LogOut size={16} />
-            <span>Sign Out</span>
-          </button>
-        </div>
-      </aside>
-
-      <div className="main">
-        <header className="topbar">
-          <div>
-            <h1 className="page-title">{titles[activeView][0]}</h1>
-            <div className="page-subtitle">{titles[activeView][1]}</div>
-          </div>
-          <div className="topbar-actions">
-            <span className="badge blue">{ROLE_LABEL[user.role]}</span>
-            <span className="badge gray">{user.organization}</span>
+          <div className="clean-header-right">
+            <span className="clean-user-meta">
+              <strong>{user.name}</strong>
+              <span className="clean-role-tag">{ROLE_LABEL[user.role] || user.role}</span>
+            </span>
             <button className="btn btn-outline btn-sm" onClick={loadData}>
               <RefreshCw size={14} /> Refresh
             </button>
             <button className="btn btn-outline btn-sm" onClick={handleLogout}>
-              <LogOut size={14} /> Sign Out
+              <LogOut size={14} /> Sign out
             </button>
           </div>
-        </header>
+        </div>
+      </header>
 
-        <main className="content">
-          {loading && !data ? (
-            <div className="card">
-              <div className="empty-state">Loading your role dashboard…</div>
-            </div>
-          ) : error ? (
-            <div className="card">
-              <div className="card-body">
-                <div className="alert danger">
-                  <AlertCircle size={18} />
-                  <div>
-                    <strong>Cannot reach FastAPI backend.</strong>
-                    <div>{error}</div>
-                  </div>
-                </div>
+      <main className="clean-container clean-main">
+        {loading && !data ? (
+          <div className="clean-card"><div className="clean-empty">Loading dashboard…</div></div>
+        ) : error ? (
+          <div className="clean-card">
+            <div className="clean-card-body">
+              <div className="alert danger" style={{ marginBottom: 0 }}>
+                <AlertCircle size={17} />
+                <div>{error}</div>
               </div>
             </div>
-          ) : !data ? null : (
-            <>
-              {activeView === 'mining' && user.role === 'mining_company' && (
-                <MiningDashboard
-                  data={data}
-                  currentUser={user}
-                  onCreateTrip={(payload) => wrap(() => api.createTrip(payload), 'Truck assigned & trip created')}
-                  onApproveTrip={(id) => wrap(() => api.approveTrip(id), 'Delivery approved — payment record created')}
-                  onOpenChallan={(c) => setSelectedChallan(c)}
-                  onOpenPayment={(p) => setSelectedPayment(p)}
-                  onResolveTrip={(id) => wrap(() => api.resolveTrip(id), 'Discrepancy resolved!')}
-                  onReviewBatch={(id, status) => wrap(() => api.reviewRegisterBatch(id, status), `Register batch marked ${status}`)}
-                  onOpenBatch={(b) => setSelectedBatch(b)}
-                />
-              )}
+          </div>
+        ) : !data ? null : (
+          <>
+            <div className="no-print clean-page-head">
+              <h1>
+                {user.role === 'truck_driver'
+                  ? 'Driver Challan Upload'
+                  : 'Truck Owner Dashboard'}
+              </h1>
+              <p>
+                {user.role === 'truck_driver'
+                  ? `Upload challan photos straight to ${user.organization}.`
+                  : `${user.organization} — Extract driver challans, manage billing & print hardcopy statements.`}
+              </p>
+            </div>
 
-              {activeView === 'owner' && user.role === 'truck_owner' && (
-                <TruckOwnerDashboard
-                  data={data}
-                  currentUser={user}
-                  onRegisterTruck={(payload) => wrap(() => api.createTruck(payload), 'Truck registered successfully')}
-                  onScanToRegister={(fd) => wrap(() => api.scanToRegister(fd), 'Challan scanned & added to your register!')}
-                  onSubmitBatch={(payload) => wrap(() => api.submitRegisterBatch(payload), 'Register sent to Depositor!')}
-                  onOpenChallan={(c) => setSelectedChallan(c)}
-                  onOpenBatch={(b) => setSelectedBatch(b)}
-                />
-              )}
-
-              {activeView === 'register' && (user.role === 'mining_company' || user.role === 'truck_owner') && (
-                <DigitalRegister data={data} />
-              )}
-            </>
-          )}
-        </main>
-      </div>
+            {user.role === 'truck_driver' ? (
+              <DriverDashboard
+                data={data}
+                currentUser={user}
+                onUpload={(fd) => wrap(() => api.driverUpload(fd), 'Challan photo sent to your Truck Owner!')}
+                onOpenChallan={(c) => setSelectedChallan(c)}
+              />
+            ) : (
+              <OwnerDashboard
+                data={data}
+                currentUser={user}
+                onExtractChallan={(id) => wrap(() => api.extractChallan(id), 'Challan details extracted and saved!')}
+                onScanDirect={(fd) => wrap(() => api.scanToRegister(fd), 'Challan scanned and saved to register!')}
+                onRegisterTruck={(payload) => wrap(() => api.createTruck(payload), 'Truck added!')}
+                onCreateDriver={(payload) => wrap(() => api.createDriver(payload), 'Driver login created!')}
+                onUpdateRate={(rate) => wrap(() => api.updateBulkRate(rate), 'Billing rate updated!')}
+                onOpenChallan={(c) => setSelectedChallan(c)}
+              />
+            )}
+          </>
+        )}
+      </main>
 
       <ChallanDrawer
         challan={selectedChallan}
         onClose={() => setSelectedChallan(null)}
-      />
-
-      {user.role === 'mining_company' && (
-        <PaymentFlowModal
-          payment={selectedPayment}
-          onClose={() => setSelectedPayment(null)}
-          onApprove={async (id, payload) => {
-            const updated = await wrap(() => api.approvePayment(id, payload), 'Payment approved');
-            if (updated) setSelectedPayment((prev) => ({ ...prev, ...updated }));
-          }}
-          onSimulatePay={async (id, payload) => {
-            const updated = await wrap(() => api.simulatePay(id, payload), 'Simulated payout settled!');
-            if (updated) setSelectedPayment((prev) => ({ ...prev, ...updated }));
-          }}
-        />
-      )}
-
-      <BatchBillingModal
-        batch={selectedBatch ? (data?.batches?.find((x) => x.id === selectedBatch.id) || selectedBatch) : null}
-        allTrips={data?.trips || []}
-        canPay={user.role === 'mining_company'}
-        onClose={() => setSelectedBatch(null)}
-        onPayBatch={async (batchId, payload) => {
-          const res = await wrap(() => api.payRegisterBatch(batchId, payload), 'Simulated payout completed for register batch!');
-          if (res?.receipt) {
-            setSelectedBatch((prev) =>
-              prev
-                ? {
-                    ...prev,
-                    status: 'PAID',
-                    billing: {
-                      ...(prev.billing || {}),
-                      payment_status: 'PAID',
-                      reference_no: res.receipt.reference_no,
-                      payment_mode: res.receipt.payment_mode,
-                      bank_account_masked: res.receipt.bank_account_masked,
-                      gross_amount: res.receipt.gross_amount,
-                      deductions: res.receipt.deductions,
-                      net_amount: res.receipt.net_amount,
-                    },
-                  }
-                : null,
-            );
-          }
-        }}
       />
 
       {toast && (

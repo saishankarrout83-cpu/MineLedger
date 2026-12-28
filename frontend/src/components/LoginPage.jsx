@@ -1,11 +1,10 @@
 import React, { useState } from 'react';
-import { Truck, Building2, ArrowLeft, AlertCircle } from 'lucide-react';
+import { Truck, Camera, ArrowLeft, AlertCircle } from 'lucide-react';
 import { api, setToken } from '../api';
 
 const DEMO_ACCOUNTS = [
-  { label: 'Depositor', email: 'dispatch@kalingamines.in', pw: 'mine123', icon: Building2 },
-  { label: 'Truck Owner / Driver (1)', email: 'vikram@mohantyfleet.in', pw: 'owner123', icon: Truck },
-  { label: 'Truck Owner / Driver (2)', email: 'santosh@swaincarriers.in', pw: 'owner123', icon: Truck },
+  { label: 'Truck Owner (Mohanty Fleet)', email: 'vikram@mohantyfleet.in', pw: 'owner123', icon: Truck },
+  { label: 'Truck Driver (Ramesh)', email: 'ramesh@mohantyfleet.in', pw: 'driver123', icon: Camera },
 ];
 
 export default function LoginPage({ onAuthenticated, initialMode = 'login', onBack }) {
@@ -75,7 +74,7 @@ export default function LoginPage({ onAuthenticated, initialMode = 'login', onBa
         </h2>
         <p className="simple-auth-sub">
           {mode === 'login'
-            ? 'Sign in to access your dashboard.'
+            ? 'Sign in as a Truck Owner or Truck Driver.'
             : 'Choose your role to get started.'}
         </p>
 
@@ -109,8 +108,8 @@ export default function LoginPage({ onAuthenticated, initialMode = 'login', onBa
               <div className="form-group" style={{ marginBottom: 12 }}>
                 <label>Role</label>
                 <select value={role} onChange={(e) => setRole(e.target.value)} required>
-                  <option value="truck_owner">Truck Owner / Driver</option>
-                  <option value="mining_company">Depositor (Transport Sector)</option>
+                  <option value="truck_owner">Truck Owner</option>
+                  <option value="truck_driver">Truck Driver</option>
                 </select>
               </div>
               <div className="form-grid" style={{ marginBottom: 12 }}>
@@ -124,8 +123,13 @@ export default function LoginPage({ onAuthenticated, initialMode = 'login', onBa
                 </div>
               </div>
               <div className="form-group" style={{ marginBottom: 12 }}>
-                <label>Company / Fleet Name</label>
-                <input value={organization} onChange={(e) => setOrganization(e.target.value)} placeholder="e.g. Sharma Carriers" required />
+                <label>Fleet / Company Name</label>
+                <input
+                  value={organization}
+                  onChange={(e) => setOrganization(e.target.value)}
+                  placeholder={role === 'truck_driver' ? 'Same fleet name as your Truck Owner' : 'e.g. Mohanty Bulk Transport'}
+                  required
+                />
               </div>
             </>
           )}
@@ -181,7 +185,7 @@ export default function LoginPage({ onAuthenticated, initialMode = 'login', onBa
                     <Icon size={15} />
                     <div style={{ flex: 1 }}>
                       <div style={{ fontWeight: 600, fontSize: 12.5 }}>{acc.label}</div>
-                      <div className="small muted">{acc.email}</div>
+                      <div className="small muted">{acc.email} • {acc.pw}</div>
                     </div>
                     <span className="small" style={{ color: '#d97706', fontWeight: 700 }}>Enter →</span>
                   </button>

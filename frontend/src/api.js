@@ -117,6 +117,31 @@ export const api = {
       body: formData,
     }),
 
+  driverUpload: (formData) =>
+    request('/driver/upload', {
+      method: 'POST',
+      body: formData,
+    }),
+
+  extractChallan: (challanId) =>
+    request(`/challans/${challanId}/extract`, {
+      method: 'POST',
+    }),
+
+  createDriver: (payload) =>
+    request('/owners/drivers', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  updateBulkRate: (ratePerMt) =>
+    request('/trips/bulk-rate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rate_per_mt: Number(ratePerMt) }),
+    }),
+
   reviewChallan: (challanId, status) =>
     request(`/challans/${challanId}/review`, {
       method: 'POST',

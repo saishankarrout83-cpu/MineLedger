@@ -161,7 +161,9 @@ def _parse_text_fields(text: str) -> Dict[str, Any]:
     elif re.search(r"(CONSIGNMENT\s*NOTE|CONSIGNEE\s*COPY|TRANSPORT\s*CHALLAN)", text, re.I):
         out["doc_type"] = "TRANSPORT_CHALLAN"
 
-    m = re.search(r"(?:CHALLAN\s*(?:NO|NUMBER|#)?\s*[:\-]?\s*)([A-Z0-9/\-_]{6,})", text, re.I)
+    m = re.search(r"^\s*CHALLAN\s*(?:NO\.?|NUMBER|#)\s*[:\-]?\s*([A-Z0-9/\-_]{5,})", text, re.I | re.M)
+    if not m:
+        m = re.search(r"CHALLAN\s*(?:NO\.?|NUMBER|#)\s*[:\-]\s*([A-Z0-9/\-_]{5,})", text, re.I)
     if m:
         out["challan_number"] = m.group(1).strip().upper()
 

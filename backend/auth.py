@@ -11,6 +11,8 @@ DEMO_PASSWORDS = {
     "dispatch@kalingamines.in": "mine123",
     "vikram@mohantyfleet.in": "owner123",
     "santosh@swaincarriers.in": "owner123",
+    "ramesh@mohantyfleet.in": "driver123",
+    "dinesh@swaincarriers.in": "driver123",
     "gate@paradeepsteel.in": "plant123",
     "receiving@kalinganagarpower.in": "plant123",
 }
