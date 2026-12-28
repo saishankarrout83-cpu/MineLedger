@@ -273,6 +273,7 @@ export default function App() {
                   onOpenChallan={(c) => setSelectedChallan(c)}
                   onOpenPayment={(p) => setSelectedPayment(p)}
                   onOpenDual={(t) => setSelectedDualTrip(t)}
+                  onReviewBatch={(id, status) => wrap(() => api.reviewRegisterBatch(id, status), `Register batch marked ${status}`)}
                 />
               )}
 
@@ -283,6 +284,7 @@ export default function App() {
                   onRegisterTruck={(payload) => wrap(() => api.createTruck(payload), 'Truck registered successfully')}
                   onUploadChallan={(fd) => wrap(() => api.uploadChallan(fd), 'Challan scanned & verified by AI')}
                   onScanToRegister={(fd) => wrap(() => api.scanToRegister(fd), 'Challan scanned & added to your digital register!')}
+                  onSubmitBatch={(payload) => wrap(() => api.submitRegisterBatch(payload), 'Register sent to Depositor successfully!')}
                   onOpenChallan={(c) => setSelectedChallan(c)}
                   onOpenDual={(t) => setSelectedDualTrip(t)}
                 />

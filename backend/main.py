@@ -83,6 +83,10 @@ def _enrich_state(current_user: Dict[str, Any]) -> Dict[str, Any]:
     discrepancies = db.select("discrepancies", order_by="id", desc=True)
     qr_registry = db.select("qr_registry", order_by="id")
     logs = db.select("activity_logs", order_by="id", desc=True)[:60]
+    try:
+        batches = db.select("register_batches", order_by="id", desc=True)
+    except Exception:
+        batches = []
 
     user_map = {u["id"]: u for u in users}
     truck_map = {t["id"]: t for t in trucks}
@@ -177,6 +181,18 @@ def _enrich_state(current_user: Dict[str, Any]) -> Dict[str, Any]:
             }
         )
 
+    enriched_batches = [
+        {
+            **b,
+            "trip_ids": json.loads(b.get("trip_ids_json") or "[]"),
+            "owner_name": user_map.get(b["owner_id"], {}).get("name"),
+            "owner_org": user_map.get(b["owner_id"], {}).get("organization"),
+            "depositor_name": user_map.get(b["depositor_id"], {}).get("name"),
+            "depositor_org": user_map.get(b["depositor_id"], {}).get("organization"),
+        }
+        for b in batches
+    ]
+
     # ---- Strict role-based data scoping ----
     if role == "truck_owner":
         scoped_trucks = [t for t in enriched_trucks if t["owner_id"] == uid]
@@ -186,6 +202,7 @@ def _enrich_state(current_user: Dict[str, Any]) -> Dict[str, Any]:
         scoped_payments = [p for p in enriched_payments if p["owner_id"] == uid]
         scoped_discs = [d for d in enriched_discs if d["trip_id"] in trip_ids]
         scoped_logs = [l for l in logs if l.get("trip_id") in trip_ids or l.get("actor_name") == current_user["name"]]
+        scoped_batches = [b for b in enriched_batches if b["owner_id"] == uid]
         scoped_qr = []
         scoped_users = [sanitize_user(current_user)]
     elif role == "plant":
@@ -205,6 +222,7 @@ def _enrich_state(current_user: Dict[str, Any]) -> Dict[str, Any]:
         scoped_payments = []
         scoped_discs = [d for d in enriched_discs if d["trip_id"] in trip_ids]
         scoped_logs = [l for l in logs if l.get("trip_id") in trip_ids]
+        scoped_batches = []
         scoped_qr = []
         scoped_users = [sanitize_user(current_user)]
     else:
@@ -216,6 +234,7 @@ def _enrich_state(current_user: Dict[str, Any]) -> Dict[str, Any]:
         scoped_payments = [p for p in enriched_payments if p["trip_id"] in trip_ids]
         scoped_discs = [d for d in enriched_discs if d["trip_id"] in trip_ids]
         scoped_logs = [l for l in logs if l.get("trip_id") in trip_ids or l.get("actor_role") == "mining_company"]
+        scoped_batches = [b for b in enriched_batches if b["depositor_id"] == uid]
         scoped_qr = qr_registry
         scoped_users = [u for u in users if u["role"] in ("plant", "truck_owner") or u["id"] == uid]
 
@@ -247,6 +266,7 @@ def _enrich_state(current_user: Dict[str, Any]) -> Dict[str, Any]:
         "challans": scoped_challans,
         "payments": scoped_payments,
         "discrepancies": scoped_discs,
+        "batches": scoped_batches,
         "qr_registry": scoped_qr,
         "activity_logs": scoped_logs,
     }
@@ -343,6 +363,15 @@ class QrRegistryCreate(BaseModel):
     destination_plant: str = "Paradeep Steel Plant (Gate-2)"
     issued_date: Optional[str] = None
     authority: str = "State Mining Directorate (Demo Auth)"
+
+
+class BatchSubmitPayload(BaseModel):
+    trip_ids: Optional[List[int]] = None
+    notes: Optional[str] = None
+
+
+class BatchReviewPayload(BaseModel):
+    status: str = "REVIEWED"  # REVIEWED | PAID
 
 
 class PaymentActionPayload(BaseModel):
@@ -1102,6 +1131,96 @@ def simulate_pay(payment_id: int, payload: PaymentActionPayload, authorization: 
     )
     db.update("trips", pay["trip_id"], {"status": "PAID"})
     _log(actor["name"], "mining_company", "PAYMENT_SETTLED", f"Simulated {payload.payment_mode} payout ₹{net:,.2f} completed (UTR: {utr}).", pay["trip_id"])
+    return updated
+
+
+@app.post("/api/batches/submit")
+def submit_register_batch(payload: BatchSubmitPayload, authorization: Optional[str] = Header(default=None)):
+    """Truck owner sends their recorded virtual register (trips & totals) to the Depositor."""
+    owner = require_user(authorization)
+    require_role(owner, "truck_owner")
+
+    state = _enrich_state(owner)
+    owner_trips = state["trips"]
+    if payload.trip_ids:
+        id_set = set(payload.trip_ids)
+        selected = [t for t in owner_trips if t["id"] in id_set]
+    else:
+        selected = [t for t in owner_trips if (t.get("challan_count") or 0) > 0]
+
+    if not selected:
+        raise HTTPException(status_code=400, detail="No recorded trips with challans available to send.")
+
+    depositors = db.select("users", {"role": "mining_company"})
+    if not depositors:
+        raise HTTPException(status_code=400, detail="No Depositor account found in the system.")
+    depositor = depositors[0]
+
+    total_gross = round(
+        sum(
+            float(
+                (t.get("transport_challan") or {}).get("gross_wt_mt")
+                or (t.get("weighbridge_slip") or {}).get("gross_wt_mt")
+                or t.get("dispatched_qty_mt")
+                or 0
+            )
+            for t in selected
+        ),
+        3,
+    )
+    total_amount = round(
+        sum(float((t.get("payment") or {}).get("net_amount") or t.get("expected_amount") or 0) for t in selected),
+        2,
+    )
+
+    try:
+        seq = db.count("register_batches") + 1
+    except Exception:
+        seq = 1
+    batch_code = f"REG-2026-{seq:03d}"
+    batch = db.insert(
+        "register_batches",
+        {
+            "batch_code": batch_code,
+            "owner_id": owner["id"],
+            "depositor_id": depositor["id"],
+            "trip_ids_json": json.dumps([t["id"] for t in selected]),
+            "trip_count": len(selected),
+            "total_gross_mt": total_gross,
+            "total_amount": total_amount,
+            "status": "SUBMITTED",
+            "notes": payload.notes or "Submitted virtual register for verification and payment.",
+            "submitted_at": utcnow_iso(),
+        },
+    )
+    _log(
+        owner["name"],
+        "truck_owner",
+        "REGISTER_SENT_TO_DEPOSITOR",
+        f"Sent register batch {batch_code} ({len(selected)} trips, {total_gross:.2f} MT, ₹{total_amount:,.2f}) to {depositor['organization']}.",
+    )
+    return batch
+
+
+@app.post("/api/batches/{batch_id}/review")
+def review_register_batch(batch_id: int, payload: BatchReviewPayload, authorization: Optional[str] = Header(default=None)):
+    depositor = require_user(authorization)
+    require_role(depositor, "mining_company")
+    batch = db.get_one("register_batches", {"id": batch_id})
+    if not batch:
+        raise HTTPException(status_code=404, detail="Register batch not found.")
+    new_status = payload.status if payload.status in ("REVIEWED", "PAID") else "REVIEWED"
+    updated = db.update(
+        "register_batches",
+        batch_id,
+        {"status": new_status, "reviewed_at": utcnow_iso()},
+    )
+    _log(
+        depositor["name"],
+        "mining_company",
+        "REGISTER_BATCH_REVIEWED",
+        f"Marked register batch {batch['batch_code']} as {new_status}.",
+    )
     return updated
 
 

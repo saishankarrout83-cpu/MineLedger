@@ -22,9 +22,12 @@ export default function TruckOwnerDashboard({
   onRegisterTruck,
   onUploadChallan,
   onScanToRegister,
+  onSubmitBatch,
   onOpenChallan,
   onOpenDual,
 }) {
+  const [batchNotes, setBatchNotes] = useState('');
+  const [sendingBatch, setSendingBatch] = useState(false);
   const [showTruckModal, setShowTruckModal] = useState(false);
   const [selectedTruckId, setSelectedTruckId] = useState(data.trucks[0]?.id || '');
   const [selectedTripId, setSelectedTripId] = useState(data.trips[0]?.id || '');
@@ -398,6 +401,72 @@ export default function TruckOwnerDashboard({
             </table>
           </div>
         </div>
+      </div>
+
+      <div className="card">
+        <div className="card-header">
+          <div>
+            <h3 className="card-title"><Send size={15} style={{ verticalAlign: 'middle', color: '#d97706' }} /> Send Virtual Register to Depositor</h3>
+            <div className="small muted">Transfer your recorded trips &amp; challan totals directly to the Depositor for verification and payment</div>
+          </div>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <input
+              value={batchNotes}
+              onChange={(e) => setBatchNotes(e.target.value)}
+              placeholder="Optional note (e.g. Week 4 trips)"
+              style={{ width: 220 }}
+            />
+            <button
+              className="btn btn-accent"
+              disabled={sendingBatch || submittedCount === 0}
+              onClick={async () => {
+                setSendingBatch(true);
+                try {
+                  await onSubmitBatch({ notes: batchNotes });
+                  setBatchNotes('');
+                } finally {
+                  setSendingBatch(false);
+                }
+              }}
+            >
+              <Send size={14} /> {sendingBatch ? 'Sending…' : `Send ${submittedCount} Recorded Trips`}
+            </button>
+          </div>
+        </div>
+        {(data.batches || []).length > 0 && (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Batch Code</th>
+                  <th>Depositor</th>
+                  <th>Trips</th>
+                  <th>Total Gross (MT)</th>
+                  <th>Total Amount</th>
+                  <th>Status</th>
+                  <th>Notes</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.batches.map((b) => (
+                  <tr key={b.id}>
+                    <td className="mono" style={{ fontWeight: 700 }}>{b.batch_code}</td>
+                    <td>{b.depositor_org || b.depositor_name}</td>
+                    <td className="mono">{b.trip_count}</td>
+                    <td className="mono">{Number(b.total_gross_mt || 0).toFixed(2)} MT</td>
+                    <td className="mono" style={{ fontWeight: 700 }}>{formatINR(b.total_amount)}</td>
+                    <td>
+                      <span className={`badge ${b.status === 'PAID' ? 'green' : b.status === 'REVIEWED' ? 'blue' : 'amber'}`}>
+                        {b.status}
+                      </span>
+                    </td>
+                    <td className="small muted">{b.notes || '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       <div className="card">

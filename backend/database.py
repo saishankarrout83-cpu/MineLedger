@@ -169,6 +169,22 @@ CREATE TABLE IF NOT EXISTS activity_logs (
   trip_id INTEGER,
   created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS register_batches (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  batch_code TEXT NOT NULL UNIQUE,
+  owner_id INTEGER NOT NULL REFERENCES users(id),
+  depositor_id INTEGER NOT NULL REFERENCES users(id),
+  trip_ids_json TEXT NOT NULL DEFAULT '[]',
+  trip_count INTEGER NOT NULL DEFAULT 0,
+  total_gross_mt REAL NOT NULL DEFAULT 0.0,
+  total_amount REAL NOT NULL DEFAULT 0.0,
+  status TEXT NOT NULL DEFAULT 'SUBMITTED',
+  notes TEXT,
+  submitted_at TEXT NOT NULL,
+  reviewed_at TEXT,
+  created_at TEXT NOT NULL
+);
 """
 
 

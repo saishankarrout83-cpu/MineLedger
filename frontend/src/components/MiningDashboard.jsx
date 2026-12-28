@@ -23,6 +23,7 @@ export default function MiningDashboard({
   onOpenChallan,
   onOpenPayment,
   onOpenDual,
+  onReviewBatch,
 }) {
   const [filter, setFilter] = useState('ALL');
   const [search, setSearch] = useState('');
@@ -113,6 +114,69 @@ export default function MiningDashboard({
           <div className="kpi-value">{formatINR(data.stats.total_paid)}</div>
           <div className="kpi-foot">{formatINR(data.stats.total_pending)} pending approval/pay</div>
         </div>
+      </div>
+
+      <div className="card">
+        <div className="card-header">
+          <div>
+            <h3 className="card-title">Received Registers from Truck Owners ({(data.batches || []).length})</h3>
+            <div className="small muted">Virtual registers transferred by truck owners for trip verification &amp; salary payment</div>
+          </div>
+        </div>
+        {(data.batches || []).length === 0 ? (
+          <div className="empty-state">No register batches sent by truck owners yet.</div>
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Batch Code</th>
+                  <th>Truck Owner</th>
+                  <th>Trips</th>
+                  <th>Total Gross (MT)</th>
+                  <th>Total Amount</th>
+                  <th>Status</th>
+                  <th>Notes</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.batches.map((b) => (
+                  <tr key={b.id}>
+                    <td className="mono" style={{ fontWeight: 700 }}>{b.batch_code}</td>
+                    <td>
+                      <div style={{ fontWeight: 600 }}>{b.owner_name}</div>
+                      <div className="small muted">{b.owner_org}</div>
+                    </td>
+                    <td className="mono" style={{ fontWeight: 700 }}>{b.trip_count}</td>
+                    <td className="mono">{Number(b.total_gross_mt || 0).toFixed(2)} MT</td>
+                    <td className="mono" style={{ fontWeight: 700 }}>{formatINR(b.total_amount)}</td>
+                    <td>
+                      <span className={`badge ${b.status === 'PAID' ? 'green' : b.status === 'REVIEWED' ? 'blue' : 'amber'}`}>
+                        {b.status}
+                      </span>
+                    </td>
+                    <td className="small muted">{b.notes || '—'}</td>
+                    <td>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        {b.status === 'SUBMITTED' && (
+                          <button className="btn btn-primary btn-sm" onClick={() => onReviewBatch && onReviewBatch(b.id, 'REVIEWED')}>
+                            Mark Reviewed
+                          </button>
+                        )}
+                        {b.status !== 'PAID' && (
+                          <button className="btn btn-success btn-sm" onClick={() => onReviewBatch && onReviewBatch(b.id, 'PAID')}>
+                            Mark Paid
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       <div className="card">

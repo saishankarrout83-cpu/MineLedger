@@ -191,3 +191,24 @@ create index if not exists idx_challans_sha256 on public.challans(file_sha256);
 create index if not exists idx_challans_qr on public.challans(extracted_qr_token);
 create index if not exists idx_payments_status on public.payments(status);
 create index if not exists idx_discrepancies_status on public.discrepancies(status);
+
+-- 9. Submitted Register Batches (Truck Owner -> Depositor)
+create table if not exists public.register_batches (
+  id bigserial primary key,
+  batch_code text not null unique,
+  owner_id bigint not null references public.users(id),
+  depositor_id bigint not null references public.users(id),
+  trip_ids_json text not null default '[]',
+  trip_count integer not null default 0,
+  total_gross_mt numeric(12, 3) not null default 0.000,
+  total_amount numeric(14, 2) not null default 0.00,
+  status text not null default 'SUBMITTED' check (status in ('SUBMITTED', 'REVIEWED', 'PAID')),
+  notes text,
+  submitted_at timestamptz not null default now(),
+  reviewed_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+grant usage on schema public to service_role;
+grant all privileges on all tables in schema public to service_role;
+grant all privileges on all sequences in schema public to service_role;
