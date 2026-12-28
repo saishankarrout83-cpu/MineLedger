@@ -15,6 +15,7 @@ export default function MiningDashboard({
   data,
   onOpenChallan,
   onOpenPayment,
+  onResolveTrip,
   onReviewBatch,
   onOpenBatch,
 }) {
@@ -202,10 +203,15 @@ export default function MiningDashboard({
                       </td>
                       <td><TripStatusBadge status={t.status} /></td>
                       <td>
-                        <div style={{ display: 'flex', gap: 6 }}>
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                           {latest && (
                             <button className="btn btn-outline btn-sm" onClick={() => onOpenChallan(latest)}>
                               <Eye size={13} /> Photo
+                            </button>
+                          )}
+                          {t.status === 'DISCREPANCY' && (
+                            <button className="btn btn-success btn-sm" onClick={() => onResolveTrip && onResolveTrip(t.id)}>
+                              <CheckCircle2 size={13} /> Resolve
                             </button>
                           )}
                           {t.payment && (

@@ -100,6 +100,11 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  resolveTrip: (tripId) =>
+    request(`/trips/${tripId}/resolve`, {
+      method: 'POST',
+    }),
+
   uploadChallan: (formData) =>
     request('/challans/upload', {
       method: 'POST',

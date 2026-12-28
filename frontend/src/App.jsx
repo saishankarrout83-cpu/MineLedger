@@ -262,6 +262,7 @@ export default function App() {
                   onApproveTrip={(id) => wrap(() => api.approveTrip(id), 'Delivery approved — payment record created')}
                   onOpenChallan={(c) => setSelectedChallan(c)}
                   onOpenPayment={(p) => setSelectedPayment(p)}
+                  onResolveTrip={(id) => wrap(() => api.resolveTrip(id), 'Discrepancy resolved!')}
                   onReviewBatch={(id, status) => wrap(() => api.reviewRegisterBatch(id, status), `Register batch marked ${status}`)}
                   onOpenBatch={(b) => setSelectedBatch(b)}
                 />

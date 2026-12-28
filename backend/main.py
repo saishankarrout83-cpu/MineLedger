@@ -762,6 +762,38 @@ def resolve_discrepancy(disc_id: int, payload: DiscrepancyResolve, authorization
     return updated
 
 
+@app.post("/api/trips/{trip_id}/resolve")
+def resolve_trip_discrepancy(trip_id: int, authorization: Optional[str] = Header(default=None)):
+    """Simple 1-click Resolve button for Depositor after contacting the Truck Owner."""
+    actor = require_user(authorization)
+    require_role(actor, "mining_company")
+    trip = db.get_one("trips", {"id": trip_id})
+    if not trip:
+        raise HTTPException(status_code=404, detail="Trip not found.")
+    now = utcnow_iso()
+    for d in db.select("discrepancies", {"trip_id": trip_id}):
+        if d.get("status") == "OPEN":
+            db.update(
+                "discrepancies",
+                d["id"],
+                {
+                    "status": "RESOLVED",
+                    "resolution_notes": "Resolved after Depositor contacted Truck Owner.",
+                    "resolved_at": now,
+                },
+            )
+    new_status = "UNLOADED" if trip.get("status") == "DISCREPANCY" else trip.get("status")
+    updated = db.update("trips", trip_id, {"status": new_status})
+    _log(
+        actor["name"],
+        "mining_company",
+        "TRIP_DISCREPANCY_RESOLVED",
+        f"Marked discrepancy on {trip['trip_code']} as resolved after contacting Truck Owner.",
+        trip_id,
+    )
+    return updated
+
+
 @app.post("/api/trips/{trip_id}/approve")
 def approve_delivery(trip_id: int, authorization: Optional[str] = Header(default=None)):
     actor = require_user(authorization)
