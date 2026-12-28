@@ -773,17 +773,6 @@ def approve_delivery(trip_id: int, authorization: Optional[str] = Header(default
     if not truck:
         raise HTTPException(status_code=404, detail="Truck not found.")
 
-    # Enforce mandatory Dual-Challan Verification decision before approval
-    state = _enrich_state(actor)
-    enriched_trip = next((t for t in state["trips"] if t["id"] == trip_id), None)
-    decision = (enriched_trip or {}).get("decision") or {}
-    if not decision.get("can_approve", False):
-        reason_text = " ".join(decision.get("reasons") or ["Both challans are required before approval."])
-        raise HTTPException(
-            status_code=400,
-            detail=f"Approval blocked ({decision.get('label', 'HOLD')}): {reason_text}",
-        )
-
     db.update("trips", trip_id, {"status": "VERIFIED", "verified_at": utcnow_iso()})
     payable_qty = float(trip["received_qty_mt"]) if trip.get("received_qty_mt") is not None else float(trip["dispatched_qty_mt"])
     rate = float(trip["rate_per_mt"])

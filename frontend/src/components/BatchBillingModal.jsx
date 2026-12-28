@@ -1,15 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import {
-  X,
-  CheckCircle2,
-  AlertTriangle,
-  Landmark,
-  Receipt,
-  Sparkles,
-  Loader2,
-} from 'lucide-react';
+import { X, CheckCircle2, Landmark, Receipt, Loader2 } from 'lucide-react';
 import { formatINR } from '../api';
-import { TripStatusBadge, VerdictBadge } from './Badges';
+import { TripStatusBadge } from './Badges';
 
 export default function BatchBillingModal({ batch, allTrips, canPay, onClose, onPayBatch }) {
   const billing = batch?.billing || {};
@@ -41,14 +33,7 @@ export default function BatchBillingModal({ batch, allTrips, canPay, onClose, on
     );
     const effectiveRate = isPaid ? Number(t.payment?.rate_per_mt ?? t.rate_per_mt ?? rateNum) : rateNum;
     const lineGross = isPaid && t.payment ? Number(t.payment.gross_amount) : payableMt * effectiveRate;
-    return {
-      ...t,
-      grossMt,
-      payableMt,
-      effectiveRate,
-      lineGross,
-      latestChallan: t.challans?.[0],
-    };
+    return { ...t, grossMt, payableMt, effectiveRate, lineGross };
   });
 
   const totalGrossMt = computedRows.reduce((s, r) => s + r.grossMt, 0);
@@ -57,12 +42,10 @@ export default function BatchBillingModal({ batch, allTrips, canPay, onClose, on
   const appliedDed = isPaid ? Number(billing.deductions || 0) : Math.min(dedNum, totalGrossAmt);
   const netPayable = Math.max(0, totalGrossAmt - appliedDed);
 
-  const flaggedCount = computedRows.filter((r) => r.has_flagged_challan).length;
-
   const handlePay = async () => {
     setProcessing(true);
     try {
-      await new Promise((r) => setTimeout(r, 700));
+      await new Promise((r) => setTimeout(r, 600));
       await onPayBatch(batch.id, {
         rate_per_mt: rateNum > 0 ? rateNum : null,
         deductions: dedNum,
@@ -77,13 +60,10 @@ export default function BatchBillingModal({ batch, allTrips, canPay, onClose, on
 
   return (
     <div className="backdrop" onClick={onClose}>
-      <div className="modal" style={{ maxWidth: 920 }} onClick={(e) => e.stopPropagation()}>
+      <div className="modal" style={{ maxWidth: 880 }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <div>
-            <h3>
-              <Sparkles size={16} style={{ verticalAlign: 'middle', color: '#d97706', marginRight: 6 }} />
-              AI Billing &amp; Settlement — {batch.batch_code}
-            </h3>
+            <h3>Billing &amp; Payment — {batch.batch_code}</h3>
             <div className="small muted">
               Truck Owner: <strong>{batch.owner_name}</strong> ({batch.owner_org}) • {computedRows.length} trips
             </div>
@@ -105,27 +85,18 @@ export default function BatchBillingModal({ batch, allTrips, canPay, onClose, on
                 </div>
               </div>
             </div>
-          ) : flaggedCount > 0 ? (
-            <div className="alert warning">
-              <AlertTriangle size={18} />
-              <div>
-                <strong>{flaggedCount} flagged / duplicate trip(s) in this batch.</strong>
-                <div className="small">Review the AI verdict column below or adjust deductions before releasing payment.</div>
-              </div>
-            </div>
           ) : (
             <div className="alert info">
               <Landmark size={16} />
               <div>
-                <strong>AI Auto-Billing Ready:</strong> Totals are calculated automatically from the uploaded challans. Adjust rate/deductions below and execute the simulated payout.
+                Totals are calculated automatically from the extracted challan records. Set rate or deductions and pay below.
               </div>
             </div>
           )}
 
-          {/* Trips inside this transferred batch */}
           <div className="card" style={{ marginBottom: 16 }}>
             <div className="card-header">
-              <h4 className="card-title">Transferred Trips in {batch.batch_code}</h4>
+              <h4 className="card-title">Trips in {batch.batch_code}</h4>
               <span className="small muted mono">
                 Gross: {totalGrossMt.toFixed(2)} MT • Payable: {totalPayableMt.toFixed(2)} MT
               </span>
@@ -140,29 +111,24 @@ export default function BatchBillingModal({ batch, allTrips, canPay, onClose, on
                     <th>From → To</th>
                     <th>Gross (MT)</th>
                     <th>Payable (MT)</th>
-                    <th>Line Total</th>
-                    <th>AI / Status</th>
+                    <th>Amount</th>
+                    <th>Status</th>
                   </tr>
                 </thead>
                 <tbody>
                   {computedRows.length === 0 ? (
-                    <tr><td colSpan="8" className="empty-state">No trips linked to this batch.</td></tr>
+                    <tr><td colSpan="8" className="empty-state">No trips in this batch.</td></tr>
                   ) : (
                     computedRows.map((r) => (
                       <tr key={r.id}>
                         <td className="mono small">{r.dispatch_date}</td>
-                        <td>
-                          <div className="mono" style={{ fontWeight: 700 }}>{r.expected_challan_no || r.trip_code}</div>
-                          <div className="small muted">{r.trip_code}</div>
-                        </td>
+                        <td className="mono" style={{ fontWeight: 700 }}>{r.expected_challan_no || r.trip_code}</td>
                         <td className="mono">{r.truck_number}</td>
                         <td className="small">{r.origin_mine} → {r.destination_plant}</td>
                         <td className="mono">{r.grossMt.toFixed(2)}</td>
                         <td className="mono" style={{ fontWeight: 700 }}>{r.payableMt.toFixed(2)}</td>
                         <td className="mono" style={{ fontWeight: 700 }}>{formatINR(r.lineGross)}</td>
-                        <td>
-                          {r.latestChallan ? <VerdictBadge verdict={r.latestChallan.ai_verdict} /> : <TripStatusBadge status={r.status} />}
-                        </td>
+                        <td><TripStatusBadge status={r.status} /></td>
                       </tr>
                     ))
                   )}
@@ -171,10 +137,9 @@ export default function BatchBillingModal({ batch, allTrips, canPay, onClose, on
             </div>
           </div>
 
-          {/* AI Billing Summary */}
           <div className="grid-2" style={{ alignItems: 'start' }}>
             <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 12, padding: 16 }}>
-              <div style={{ fontWeight: 700, fontSize: 13.5, marginBottom: 10 }}>Automatic Billing Breakdown</div>
+              <div style={{ fontWeight: 700, fontSize: 13.5, marginBottom: 10 }}>Billing Summary</div>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6, fontSize: 13 }}>
                 <span className="muted">Total Trips</span>
                 <strong className="mono">{computedRows.length}</strong>
@@ -188,7 +153,7 @@ export default function BatchBillingModal({ batch, allTrips, canPay, onClose, on
                 <span className="mono">{totalPayableMt.toFixed(3)} MT</span>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6, fontSize: 13 }}>
-                <span className="muted">Gross Billing Amount</span>
+                <span className="muted">Gross Amount</span>
                 <span className="mono">{formatINR(totalGrossAmt)}</span>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 10, fontSize: 13 }}>
@@ -205,23 +170,11 @@ export default function BatchBillingModal({ batch, allTrips, canPay, onClose, on
               <div className="form-grid">
                 <div className="form-group">
                   <label>Rate per MT (₹ / MT)</label>
-                  <input
-                    type="number"
-                    min="1"
-                    step="1"
-                    value={ratePerMt}
-                    onChange={(e) => setRatePerMt(e.target.value)}
-                  />
+                  <input type="number" min="1" step="1" value={ratePerMt} onChange={(e) => setRatePerMt(e.target.value)} />
                 </div>
                 <div className="form-group">
                   <label>Deductions (₹)</label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="10"
-                    value={deductions}
-                    onChange={(e) => setDeductions(e.target.value)}
-                  />
+                  <input type="number" min="0" step="10" value={deductions} onChange={(e) => setDeductions(e.target.value)} />
                 </div>
                 <div className="form-group">
                   <label>Payment Mode</label>
@@ -237,14 +190,14 @@ export default function BatchBillingModal({ batch, allTrips, canPay, onClose, on
                 </div>
                 <div className="form-group full">
                   <label>Payment Note (optional)</label>
-                  <input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="e.g. Verified week 4 register & paid" />
+                  <input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="e.g. Paid for week 4 register" />
                 </div>
               </div>
             ) : (
               <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 12, padding: 16, fontSize: 13 }}>
                 <div style={{ fontWeight: 700, marginBottom: 8 }}>Settlement Details</div>
                 <div className="muted" style={{ lineHeight: 1.7 }}>
-                  {batch.notes || 'Waiting for Depositor review and payment.'}
+                  {batch.notes || 'Waiting for Depositor payment.'}
                 </div>
               </div>
             )}
@@ -256,7 +209,7 @@ export default function BatchBillingModal({ batch, allTrips, canPay, onClose, on
           {canPay && !isPaid && (
             <button className="btn btn-success" disabled={processing || computedRows.length === 0} onClick={handlePay}>
               {processing ? (
-                <><Loader2 size={14} className="spin" /> Processing Payout…</>
+                <><Loader2 size={14} className="spin" /> Processing…</>
               ) : (
                 `Pay Truck Owner (${formatINR(netPayable)})`
               )}

@@ -15,17 +15,14 @@ import LandingPage from './components/LandingPage';
 import LoginPage from './components/LoginPage';
 import MiningDashboard from './components/MiningDashboard';
 import TruckOwnerDashboard from './components/TruckOwnerDashboard';
-import AiChallanLab from './components/AiChallanLab';
 import DigitalRegister from './components/DigitalRegister';
 import ChallanDrawer from './components/ChallanDrawer';
 import PaymentFlowModal from './components/PaymentFlowModal';
-import DualChallanModal from './components/DualChallanModal';
 import BatchBillingModal from './components/BatchBillingModal';
 
 const ROLE_NAV = {
   mining_company: [
     { id: 'mining', label: 'Depositor Dashboard', icon: Building2 },
-    { id: 'ai', label: 'AI Challan Lab', icon: Sparkles },
     { id: 'register', label: 'Digital Register', icon: BookOpenCheck },
   ],
   truck_owner: [
@@ -54,7 +51,6 @@ export default function App() {
   const [error, setError] = useState(null);
   const [selectedChallan, setSelectedChallan] = useState(null);
   const [selectedPayment, setSelectedPayment] = useState(null);
-  const [selectedDualTrip, setSelectedDualTrip] = useState(null);
   const [selectedBatch, setSelectedBatch] = useState(null);
   const [toast, setToast] = useState(null);
 
@@ -123,6 +119,7 @@ export default function App() {
     setData(null);
     setSelectedChallan(null);
     setSelectedPayment(null);
+    setSelectedBatch(null);
   };
 
   if (!authChecked) {
@@ -167,10 +164,9 @@ export default function App() {
   };
 
   const titles = {
-    mining: ['Depositor Dashboard (Transport Sector)', 'Pass mine orders to truck owners, verify both uploaded challans & release payments'],
-    owner: ['Truck Owner Dashboard', 'Manage trucks & drivers, upload both challans, confirm AI details & track earnings'],
-    ai: ['AI Challan Verification Lab', 'OCR extraction, QR registry check, duplicate blocking & anomaly alerts'],
-    register: ['Digital Register & Reports', 'Full trip ledger, truck-wise & monthly reports — CSV, Excel & print ready'],
+    mining: ['Depositor Dashboard', 'Review sent registers, auto-calculate billing & pay truck owners'],
+    owner: ['Truck Owner Dashboard', 'Scan challans to auto-log trips, manage trucks & send registers'],
+    register: ['Digital Register & Reports', 'Full trip log, truck-wise & monthly reports — CSV, Excel & print ready'],
   };
 
   return (
@@ -187,12 +183,6 @@ export default function App() {
         <div className="nav-section-label">Your Workspace</div>
         {allowedNav.map((item) => {
           const Icon = item.icon;
-          const badge =
-            item.id === 'mining' && data?.stats?.discrepancy_count > 0
-              ? data.stats.discrepancy_count
-              : item.id === 'ai' && data?.stats?.flagged_challans > 0
-              ? data.stats.flagged_challans
-              : null;
           return (
             <button
               key={item.id}
@@ -201,7 +191,6 @@ export default function App() {
             >
               <Icon size={17} />
               <span>{item.label}</span>
-              {badge ? <span className="nav-badge">{badge}</span> : null}
             </button>
           );
         })}
@@ -219,7 +208,7 @@ export default function App() {
           <div className="sys-pill">
             <span className={`dot ${data?.system?.gemini_live ? 'green' : 'amber'}`} />
             <Sparkles size={13} />
-            <span>{data?.system?.gemini_live ? 'Gemini Vision Live' : 'AI OCR Demo Mode'}</span>
+            <span>{data?.system?.gemini_live ? 'Challan Extractor Live' : 'Extractor Demo Mode'}</span>
           </div>
           <button className="nav-item" style={{ marginTop: 4, color: '#fca5a5' }} onClick={handleLogout}>
             <LogOut size={16} />
@@ -271,10 +260,8 @@ export default function App() {
                   currentUser={user}
                   onCreateTrip={(payload) => wrap(() => api.createTrip(payload), 'Truck assigned & trip created')}
                   onApproveTrip={(id) => wrap(() => api.approveTrip(id), 'Delivery approved — payment record created')}
-                  onResolveDiscrepancy={(id) => wrap(() => api.resolveDiscrepancy(id, { resolution_notes: 'Resolved by mining company.' }), 'Discrepancy resolved')}
                   onOpenChallan={(c) => setSelectedChallan(c)}
                   onOpenPayment={(p) => setSelectedPayment(p)}
-                  onOpenDual={(t) => setSelectedDualTrip(t)}
                   onReviewBatch={(id, status) => wrap(() => api.reviewRegisterBatch(id, status), `Register batch marked ${status}`)}
                   onOpenBatch={(b) => setSelectedBatch(b)}
                 />
@@ -285,20 +272,10 @@ export default function App() {
                   data={data}
                   currentUser={user}
                   onRegisterTruck={(payload) => wrap(() => api.createTruck(payload), 'Truck registered successfully')}
-                  onUploadChallan={(fd) => wrap(() => api.uploadChallan(fd), 'Challan scanned & verified by AI')}
-                  onScanToRegister={(fd) => wrap(() => api.scanToRegister(fd), 'Challan scanned & added to your digital register!')}
-                  onSubmitBatch={(payload) => wrap(() => api.submitRegisterBatch(payload), 'Register sent to Depositor successfully!')}
+                  onScanToRegister={(fd) => wrap(() => api.scanToRegister(fd), 'Challan scanned & added to your register!')}
+                  onSubmitBatch={(payload) => wrap(() => api.submitRegisterBatch(payload), 'Register sent to Depositor!')}
                   onOpenChallan={(c) => setSelectedChallan(c)}
-                  onOpenDual={(t) => setSelectedDualTrip(t)}
                   onOpenBatch={(b) => setSelectedBatch(b)}
-                />
-              )}
-
-              {activeView === 'ai' && user.role === 'mining_company' && (
-                <AiChallanLab
-                  data={data}
-                  onOpenChallan={(c) => setSelectedChallan(c)}
-                  onAddQr={(payload) => wrap(() => api.addQrRecord(payload), 'Authorized QR token registered!')}
                 />
               )}
 
@@ -312,17 +289,7 @@ export default function App() {
 
       <ChallanDrawer
         challan={selectedChallan}
-        canReview={user.role === 'mining_company'}
-        canOwnerConfirm={user.role === 'truck_owner'}
         onClose={() => setSelectedChallan(null)}
-        onReview={async (id, status) => {
-          await wrap(() => api.reviewChallan(id, status), `Challan marked ${status}`);
-          setSelectedChallan(null);
-        }}
-        onOwnerConfirm={async (id) => {
-          await wrap(() => api.ownerConfirmChallan(id), 'Extracted challan details confirmed!');
-          setSelectedChallan((prev) => (prev ? { ...prev, review_status: 'OWNER_CONFIRMED' } : null));
-        }}
       />
 
       {user.role === 'mining_company' && (
@@ -330,24 +297,15 @@ export default function App() {
           payment={selectedPayment}
           onClose={() => setSelectedPayment(null)}
           onApprove={async (id, payload) => {
-            const updated = await wrap(() => api.approvePayment(id, payload), 'Payment approved for simulated payout');
+            const updated = await wrap(() => api.approvePayment(id, payload), 'Payment approved');
             if (updated) setSelectedPayment((prev) => ({ ...prev, ...updated }));
           }}
           onSimulatePay={async (id, payload) => {
-            const updated = await wrap(() => api.simulatePay(id, payload), 'Simulated IMPS payout settled!');
+            const updated = await wrap(() => api.simulatePay(id, payload), 'Simulated payout settled!');
             if (updated) setSelectedPayment((prev) => ({ ...prev, ...updated }));
           }}
         />
       )}
-
-      <DualChallanModal
-        trip={selectedDualTrip}
-        onClose={() => setSelectedDualTrip(null)}
-        onInspectChallan={(c) => {
-          setSelectedDualTrip(null);
-          setSelectedChallan(c);
-        }}
-      />
 
       <BatchBillingModal
         batch={selectedBatch ? (data?.batches?.find((x) => x.id === selectedBatch.id) || selectedBatch) : null}
