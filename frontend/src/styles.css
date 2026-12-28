@@ -1369,3 +1369,492 @@ textarea:focus {
     padding: 28px 22px;
   }
 }
+
+/* ---------------- Minimal Landing Page (Reference Style) ---------------- */
+.min-lp {
+  min-height: 100vh;
+  background: #ffffff;
+  color: #0f172a;
+  display: flex;
+  flex-direction: column;
+}
+
+.min-container {
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 0 32px;
+  width: 100%;
+}
+
+.min-nav {
+  background: #ffffff;
+  border-bottom: 1px solid #eef2f6;
+  height: 76px;
+  display: flex;
+  align-items: center;
+  position: sticky;
+  top: 0;
+  z-index: 40;
+}
+
+.min-nav-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.min-brand {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+
+.min-brand-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: #0f172a;
+  color: #f59e0b;
+  display: grid;
+  place-items: center;
+}
+
+.min-brand-icon.dark {
+  width: 32px;
+  height: 32px;
+  background: rgba(245, 158, 11, 0.14);
+  color: #f59e0b;
+}
+
+.min-brand-text {
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: -0.4px;
+  color: #0f172a;
+}
+
+.min-brand-text span {
+  color: #f59e0b;
+}
+
+.min-brand-text.white {
+  color: #ffffff;
+  font-size: 17px;
+}
+
+.min-nav-actions {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+}
+
+.min-btn-text {
+  border: 0;
+  background: transparent;
+  font-family: inherit;
+  font-size: 14.5px;
+  font-weight: 600;
+  color: #1e293b;
+  cursor: pointer;
+  padding: 8px 6px;
+}
+
+.min-btn-text:hover {
+  color: #d97706;
+}
+
+.min-btn-amber {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border: 0;
+  background: #f5b041;
+  color: #0f172a;
+  font-family: inherit;
+  font-size: 14.5px;
+  font-weight: 700;
+  padding: 11px 22px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background 0.15s ease, transform 0.15s ease;
+}
+
+.min-btn-amber:hover:not(:disabled) {
+  background: #f59e0b;
+  transform: translateY(-1px);
+}
+
+.min-btn-outline-dark {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  background: rgba(15, 23, 42, 0.35);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 14.5px;
+  font-weight: 600;
+  padding: 11px 26px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.min-btn-outline-dark:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.min-btn-lg {
+  padding: 14px 26px;
+  font-size: 15px;
+}
+
+/* Full-bleed Hero */
+.min-hero {
+  position: relative;
+  min-height: 600px;
+  background: #0b1220;
+  overflow: hidden;
+  display: flex;
+  align-items: stretch;
+}
+
+.min-hero-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+}
+
+.min-hero-overlay {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    rgba(11, 18, 32, 0.9) 0%,
+    rgba(11, 18, 32, 0.72) 45%,
+    rgba(11, 18, 32, 0.32) 100%
+  );
+}
+
+.min-hero-inner {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding-top: 86px;
+  padding-bottom: 34px;
+}
+
+.min-hero-content {
+  max-width: 640px;
+}
+
+.min-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 1.5px;
+  color: #f5b041;
+  margin-bottom: 24px;
+}
+
+.min-eyebrow-line {
+  width: 24px;
+  height: 2px;
+  background: #f5b041;
+  display: inline-block;
+}
+
+.min-h1 {
+  margin: 0 0 22px;
+  font-size: clamp(38px, 5.2vw, 62px);
+  font-weight: 800;
+  line-height: 1.08;
+  letter-spacing: -1.4px;
+  color: #ffffff;
+}
+
+.min-h1 span {
+  color: #f5b041;
+}
+
+.min-lead {
+  margin: 0 0 34px;
+  font-size: 17px;
+  line-height: 1.6;
+  color: #e2e8f0;
+  max-width: 520px;
+}
+
+.min-hero-ctas {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.min-hero-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 56px;
+  color: #cbd5e1;
+  font-size: 13.5px;
+}
+
+.min-hero-trust {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.min-hero-trust svg {
+  color: #f5b041;
+}
+
+.min-hero-index {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+  color: #cbd5e1;
+}
+
+.min-hero-index i {
+  width: 54px;
+  height: 2px;
+  background: linear-gradient(90deg, #f5b041 35%, rgba(255, 255, 255, 0.25) 35%);
+  display: inline-block;
+}
+
+/* 3-Card Section */
+.min-section {
+  padding: 76px 0 88px;
+  background: #ffffff;
+}
+
+.min-sec-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+  margin-bottom: 44px;
+  flex-wrap: wrap;
+}
+
+.min-sec-kicker {
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 1.4px;
+  color: #d97706;
+  margin-bottom: 10px;
+}
+
+.min-h2 {
+  margin: 0;
+  font-size: clamp(28px, 3.4vw, 38px);
+  font-weight: 800;
+  letter-spacing: -0.7px;
+  color: #0f172a;
+}
+
+.min-sec-desc {
+  margin: 0;
+  max-width: 340px;
+  font-size: 14.5px;
+  line-height: 1.6;
+  color: #64748b;
+}
+
+.min-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border-top: 1px solid #eef2f6;
+  border-bottom: 1px solid #eef2f6;
+}
+
+.min-feat {
+  padding: 34px 32px 38px;
+  border-right: 1px solid #eef2f6;
+}
+
+.min-feat:first-child {
+  padding-left: 0;
+}
+
+.min-feat:last-child {
+  border-right: 0;
+  padding-right: 0;
+}
+
+.min-feat-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 36px;
+}
+
+.min-feat-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 11px;
+  background: #fff7e6;
+  color: #d97706;
+  display: grid;
+  place-items: center;
+}
+
+.min-feat-num {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+  color: #94a3b8;
+  font-weight: 600;
+}
+
+.min-feat h3 {
+  margin: 0 0 10px;
+  font-size: 17.5px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.min-feat p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.6;
+  color: #64748b;
+}
+
+/* Minimal Footer */
+.min-footer {
+  background: #0b1220;
+  color: #cbd5e1;
+  padding: 24px 0;
+  margin-top: auto;
+}
+
+.min-footer-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+
+.min-footer-mid {
+  color: #94a3b8;
+}
+
+.min-footer-copy {
+  color: #94a3b8;
+}
+
+/* ---------------- Simple Centered Login / Sign Up ---------------- */
+.simple-auth-shell {
+  min-height: 100vh;
+  background: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 32px 20px;
+  position: relative;
+}
+
+.simple-auth-top {
+  position: absolute;
+  top: 22px;
+  left: 28px;
+  right: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.simple-auth-card {
+  width: 100%;
+  max-width: 420px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  padding: 34px 30px;
+  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.06);
+}
+
+.simple-auth-title {
+  margin: 0 0 6px;
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: -0.4px;
+  text-align: center;
+}
+
+.simple-auth-sub {
+  margin: 0 0 22px;
+  font-size: 13.5px;
+  color: #64748b;
+  text-align: center;
+}
+
+.simple-auth-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  background: #f1f5f9;
+  padding: 4px;
+  border-radius: 10px;
+  margin-bottom: 20px;
+}
+
+.simple-auth-tab {
+  border: 0;
+  background: transparent;
+  padding: 8px 12px;
+  border-radius: 7px;
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #64748b;
+  cursor: pointer;
+}
+
+.simple-auth-tab.active {
+  background: #ffffff;
+  color: #0f172a;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+}
+
+.simple-demo {
+  margin-top: 22px;
+  padding-top: 16px;
+  border-top: 1px solid #eef2f6;
+}
+
+@media (max-width: 860px) {
+  .min-grid-3 {
+    grid-template-columns: 1fr;
+  }
+  .min-feat,
+  .min-feat:first-child,
+  .min-feat:last-child {
+    border-right: 0;
+    border-bottom: 1px solid #eef2f6;
+    padding: 26px 0;
+  }
+  .min-feat:last-child {
+    border-bottom: 0;
+  }
+  .min-hero {
+    min-height: 520px;
+  }
+  .min-container {
+    padding: 0 20px;
+  }
+}
