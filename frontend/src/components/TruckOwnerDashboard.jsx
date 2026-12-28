@@ -25,6 +25,7 @@ export default function TruckOwnerDashboard({
   onSubmitBatch,
   onOpenChallan,
   onOpenDual,
+  onOpenBatch,
 }) {
   const [batchNotes, setBatchNotes] = useState('');
   const [sendingBatch, setSendingBatch] = useState(false);
@@ -445,6 +446,7 @@ export default function TruckOwnerDashboard({
                   <th>Total Amount</th>
                   <th>Status</th>
                   <th>Notes</th>
+                  <th></th>
                 </tr>
               </thead>
               <tbody>
@@ -454,13 +456,18 @@ export default function TruckOwnerDashboard({
                     <td>{b.depositor_org || b.depositor_name}</td>
                     <td className="mono">{b.trip_count}</td>
                     <td className="mono">{Number(b.total_gross_mt || 0).toFixed(2)} MT</td>
-                    <td className="mono" style={{ fontWeight: 700 }}>{formatINR(b.total_amount)}</td>
+                    <td className="mono" style={{ fontWeight: 700 }}>{formatINR(b.billing?.net_amount ?? b.total_amount)}</td>
                     <td>
                       <span className={`badge ${b.status === 'PAID' ? 'green' : b.status === 'REVIEWED' ? 'blue' : 'amber'}`}>
                         {b.status}
                       </span>
                     </td>
                     <td className="small muted">{b.notes || '—'}</td>
+                    <td>
+                      <button className="btn btn-outline btn-sm" onClick={() => onOpenBatch && onOpenBatch(b)}>
+                        {b.status === 'PAID' ? 'View Receipt' : 'View Bill'}
+                      </button>
+                    </td>
                   </tr>
                 ))}
               </tbody>

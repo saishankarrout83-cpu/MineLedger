@@ -20,6 +20,7 @@ import DigitalRegister from './components/DigitalRegister';
 import ChallanDrawer from './components/ChallanDrawer';
 import PaymentFlowModal from './components/PaymentFlowModal';
 import DualChallanModal from './components/DualChallanModal';
+import BatchBillingModal from './components/BatchBillingModal';
 
 const ROLE_NAV = {
   mining_company: [
@@ -54,6 +55,7 @@ export default function App() {
   const [selectedChallan, setSelectedChallan] = useState(null);
   const [selectedPayment, setSelectedPayment] = useState(null);
   const [selectedDualTrip, setSelectedDualTrip] = useState(null);
+  const [selectedBatch, setSelectedBatch] = useState(null);
   const [toast, setToast] = useState(null);
 
   const showToast = (msg, type = 'success') => {
@@ -274,6 +276,7 @@ export default function App() {
                   onOpenPayment={(p) => setSelectedPayment(p)}
                   onOpenDual={(t) => setSelectedDualTrip(t)}
                   onReviewBatch={(id, status) => wrap(() => api.reviewRegisterBatch(id, status), `Register batch marked ${status}`)}
+                  onOpenBatch={(b) => setSelectedBatch(b)}
                 />
               )}
 
@@ -287,6 +290,7 @@ export default function App() {
                   onSubmitBatch={(payload) => wrap(() => api.submitRegisterBatch(payload), 'Register sent to Depositor successfully!')}
                   onOpenChallan={(c) => setSelectedChallan(c)}
                   onOpenDual={(t) => setSelectedDualTrip(t)}
+                  onOpenBatch={(b) => setSelectedBatch(b)}
                 />
               )}
 
@@ -342,6 +346,36 @@ export default function App() {
         onInspectChallan={(c) => {
           setSelectedDualTrip(null);
           setSelectedChallan(c);
+        }}
+      />
+
+      <BatchBillingModal
+        batch={selectedBatch ? (data?.batches?.find((x) => x.id === selectedBatch.id) || selectedBatch) : null}
+        allTrips={data?.trips || []}
+        canPay={user.role === 'mining_company'}
+        onClose={() => setSelectedBatch(null)}
+        onPayBatch={async (batchId, payload) => {
+          const res = await wrap(() => api.payRegisterBatch(batchId, payload), 'Simulated payout completed for register batch!');
+          if (res?.receipt) {
+            setSelectedBatch((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    status: 'PAID',
+                    billing: {
+                      ...(prev.billing || {}),
+                      payment_status: 'PAID',
+                      reference_no: res.receipt.reference_no,
+                      payment_mode: res.receipt.payment_mode,
+                      bank_account_masked: res.receipt.bank_account_masked,
+                      gross_amount: res.receipt.gross_amount,
+                      deductions: res.receipt.deductions,
+                      net_amount: res.receipt.net_amount,
+                    },
+                  }
+                : null,
+            );
+          }
         }}
       />
 

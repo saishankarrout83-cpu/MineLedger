@@ -181,17 +181,92 @@ def _enrich_state(current_user: Dict[str, Any]) -> Dict[str, Any]:
             }
         )
 
-    enriched_batches = [
-        {
-            **b,
-            "trip_ids": json.loads(b.get("trip_ids_json") or "[]"),
-            "owner_name": user_map.get(b["owner_id"], {}).get("name"),
-            "owner_org": user_map.get(b["owner_id"], {}).get("organization"),
-            "depositor_name": user_map.get(b["depositor_id"], {}).get("name"),
-            "depositor_org": user_map.get(b["depositor_id"], {}).get("organization"),
-        }
-        for b in batches
-    ]
+    enriched_trips_by_id = {t["id"]: t for t in enriched_trips}
+    enriched_batches = []
+    for b in batches:
+        b_trip_ids = json.loads(b.get("trip_ids_json") or "[]")
+        b_trips = [enriched_trips_by_id[tid] for tid in b_trip_ids if tid in enriched_trips_by_id]
+        b_gross_mt = round(
+            sum(
+                float(
+                    (t.get("transport_challan") or {}).get("gross_wt_mt")
+                    or (t.get("weighbridge_slip") or {}).get("gross_wt_mt")
+                    or t.get("dispatched_qty_mt")
+                    or 0
+                )
+                for t in b_trips
+            ),
+            3,
+        )
+        b_payable_mt = round(
+            sum(
+                float(
+                    (t.get("weighbridge_slip") or {}).get("net_wt_mt")
+                    or (t.get("transport_challan") or {}).get("net_wt_mt")
+                    or t.get("received_qty_mt")
+                    or (t.get("transport_challan") or {}).get("gross_wt_mt")
+                    or t.get("dispatched_qty_mt")
+                    or 0
+                )
+                for t in b_trips
+            ),
+            3,
+        )
+        b_gross_amt = round(
+            sum(
+                float((t.get("payment") or {}).get("gross_amount") or 0)
+                if t.get("payment")
+                else float(
+                    (t.get("weighbridge_slip") or {}).get("net_wt_mt")
+                    or (t.get("transport_challan") or {}).get("net_wt_mt")
+                    or t.get("received_qty_mt")
+                    or t.get("dispatched_qty_mt")
+                    or 0
+                )
+                * float(t.get("rate_per_mt") or 480.0)
+                for t in b_trips
+            ),
+            2,
+        )
+        b_deductions = round(sum(float((t.get("payment") or {}).get("deductions") or 0) for t in b_trips), 2)
+        b_net_amt = round(max(0.0, b_gross_amt - b_deductions), 2)
+        b_avg_rate = round(b_gross_amt / b_payable_mt, 2) if b_payable_mt > 0 else 480.0
+        paid_payment = next(
+            (t.get("payment") for t in b_trips if t.get("payment") and t["payment"].get("status") == "PAID"),
+            None,
+        )
+        flagged_cnt = sum(1 for t in b_trips if t.get("has_flagged_challan"))
+        dup_cnt = sum(
+            1
+            for t in b_trips
+            if any(c.get("duplicate_detected") for c in (t.get("challans") or []))
+        )
+        enriched_batches.append(
+            {
+                **b,
+                "trip_ids": b_trip_ids,
+                "owner_name": user_map.get(b["owner_id"], {}).get("name"),
+                "owner_org": user_map.get(b["owner_id"], {}).get("organization"),
+                "depositor_name": user_map.get(b["depositor_id"], {}).get("name"),
+                "depositor_org": user_map.get(b["depositor_id"], {}).get("organization"),
+                "billing": {
+                    "trip_count": len(b_trips),
+                    "total_gross_mt": b_gross_mt,
+                    "total_payable_mt": b_payable_mt,
+                    "avg_rate_per_mt": b_avg_rate,
+                    "gross_amount": b_gross_amt,
+                    "deductions": b_deductions,
+                    "net_amount": b_net_amt,
+                    "flagged_count": flagged_cnt,
+                    "duplicate_count": dup_cnt,
+                    "payment_status": "PAID" if b.get("status") == "PAID" else "PENDING",
+                    "reference_no": paid_payment.get("reference_no") if paid_payment else None,
+                    "payment_mode": paid_payment.get("payment_mode") if paid_payment else "SIMULATED_IMPS",
+                    "bank_account_masked": paid_payment.get("bank_account_masked") if paid_payment else "XXXX-XXXX-4821",
+                    "paid_at": paid_payment.get("paid_at") if paid_payment else b.get("reviewed_at"),
+                },
+            }
+        )
 
     # ---- Strict role-based data scoping ----
     if role == "truck_owner":
@@ -386,6 +461,14 @@ class BatchSubmitPayload(BaseModel):
 
 class BatchReviewPayload(BaseModel):
     status: str = "REVIEWED"  # REVIEWED | PAID
+
+
+class BatchPayPayload(BaseModel):
+    rate_per_mt: Optional[float] = None
+    deductions: float = 0.0
+    payment_mode: str = "SIMULATED_IMPS"
+    bank_account_masked: str = "XXXX-XXXX-4821"
+    notes: Optional[str] = None
 
 
 class PaymentActionPayload(BaseModel):
@@ -1236,6 +1319,142 @@ def review_register_batch(batch_id: int, payload: BatchReviewPayload, authorizat
         f"Marked register batch {batch['batch_code']} as {new_status}.",
     )
     return updated
+
+
+@app.post("/api/batches/{batch_id}/pay")
+def pay_register_batch(
+    batch_id: int,
+    payload: BatchPayPayload,
+    authorization: Optional[str] = Header(default=None),
+):
+    """
+    AI-calculated batch billing & simulated payout from Depositor to Truck Owner.
+    Recomputes every trip's payable weight & amount server-side, marks linked
+    payments & trips as PAID with a single UTR reference, and settles the batch.
+    """
+    depositor = require_user(authorization)
+    require_role(depositor, "mining_company")
+
+    batch = db.get_one("register_batches", {"id": batch_id})
+    if not batch:
+        raise HTTPException(status_code=404, detail="Register batch not found.")
+    if batch.get("depositor_id") != depositor["id"]:
+        raise HTTPException(status_code=403, detail="Not authorized to pay this register batch.")
+
+    trip_ids = json.loads(batch.get("trip_ids_json") or "[]")
+    if not trip_ids:
+        raise HTTPException(status_code=400, detail="This register batch has no trips to pay.")
+
+    utr = _gen_utr()
+    now = utcnow_iso()
+    total_deductions = max(0.0, float(payload.deductions or 0.0))
+
+    line_items = []
+    total_payable_mt = 0.0
+    total_gross = 0.0
+
+    for tid in trip_ids:
+        trip = db.get_one("trips", {"id": tid})
+        if not trip:
+            continue
+        t_challans = db.select("challans", {"trip_id": tid})
+        tc = next((c for c in t_challans if c.get("doc_type") == "TRANSPORT_CHALLAN"), None)
+        wb = next((c for c in t_challans if c.get("doc_type") == "WEIGHBRIDGE_SLIP"), None)
+        payable_mt = float(
+            (wb or {}).get("net_wt_mt")
+            or (tc or {}).get("net_wt_mt")
+            or trip.get("received_qty_mt")
+            or (tc or {}).get("gross_wt_mt")
+            or trip.get("dispatched_qty_mt")
+            or 0.0
+        )
+        rate = float(payload.rate_per_mt) if (payload.rate_per_mt is not None and payload.rate_per_mt > 0) else float(trip.get("rate_per_mt") or 480.0)
+        gross = round(payable_mt * rate, 2)
+        total_payable_mt += payable_mt
+        total_gross += gross
+        line_items.append((trip, payable_mt, rate, gross))
+
+    if not line_items:
+        raise HTTPException(status_code=400, detail="No valid trips found in this batch.")
+
+    total_gross = round(total_gross, 2)
+    total_deductions = round(min(total_deductions, total_gross), 2)
+    total_net = round(max(0.0, total_gross - total_deductions), 2)
+
+    # Distribute deductions proportionally so sum of payment rows matches exact batch net
+    remaining_ded = total_deductions
+    for idx, (trip, payable_mt, rate, gross) in enumerate(line_items):
+        if idx == len(line_items) - 1:
+            line_ded = round(remaining_ded, 2)
+        elif total_gross > 0:
+            line_ded = round((gross / total_gross) * total_deductions, 2)
+            remaining_ded -= line_ded
+        else:
+            line_ded = 0.0
+        line_net = round(max(0.0, gross - line_ded), 2)
+
+        existing_pay = db.get_one("payments", {"trip_id": trip["id"]})
+        pay_fields = {
+            "payable_qty_mt": round(payable_mt, 3),
+            "rate_per_mt": rate,
+            "gross_amount": gross,
+            "deductions": line_ded,
+            "net_amount": line_net,
+            "status": "PAID",
+            "payment_mode": payload.payment_mode,
+            "reference_no": utr,
+            "bank_account_masked": payload.bank_account_masked,
+            "notes": payload.notes or f"Paid in batch {batch['batch_code']} ({payload.payment_mode}).",
+            "approved_at": (existing_pay or {}).get("approved_at") or now,
+            "paid_at": now,
+        }
+        if existing_pay:
+            db.update("payments", existing_pay["id"], pay_fields)
+        else:
+            db.insert("payments", {"trip_id": trip["id"], "owner_id": batch["owner_id"], **pay_fields})
+
+        db.update("trips", trip["id"], {"status": "PAID", "rate_per_mt": rate, "verified_at": trip.get("verified_at") or now})
+
+    note_summary = (
+        f"Paid via {payload.payment_mode} | UTR: {utr} | "
+        f"Gross: ₹{total_gross:,.2f} | Deductions: ₹{total_deductions:,.2f} | Net: ₹{total_net:,.2f}"
+    )
+    if payload.notes:
+        note_summary = f"{payload.notes} — {note_summary}"
+
+    updated_batch = db.update(
+        "register_batches",
+        batch_id,
+        {
+            "status": "PAID",
+            "total_amount": total_net,
+            "notes": note_summary,
+            "reviewed_at": now,
+        },
+    )
+
+    _log(
+        depositor["name"],
+        "mining_company",
+        "BATCH_PAYMENT_SETTLED",
+        f"Paid register batch {batch['batch_code']} ({len(line_items)} trips, {total_payable_mt:.2f} MT) — ₹{total_net:,.2f} via {payload.payment_mode} (UTR: {utr}).",
+    )
+
+    return {
+        "batch": updated_batch,
+        "receipt": {
+            "batch_code": batch["batch_code"],
+            "reference_no": utr,
+            "payment_mode": payload.payment_mode,
+            "bank_account_masked": payload.bank_account_masked,
+            "trip_count": len(line_items),
+            "total_payable_mt": round(total_payable_mt, 3),
+            "gross_amount": total_gross,
+            "deductions": total_deductions,
+            "net_amount": total_net,
+            "paid_at": now,
+        },
+    }
 
 
 @app.get("/api/files/{filename}")

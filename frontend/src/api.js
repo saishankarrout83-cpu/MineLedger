@@ -145,6 +145,13 @@ export const api = {
       body: JSON.stringify({ status }),
     }),
 
+  payRegisterBatch: (batchId, payload) =>
+    request(`/batches/${batchId}/pay`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload || {}),
+    }),
+
   approvePayment: (paymentId, payload) =>
     request(`/payments/${paymentId}/approve`, {
       method: 'POST',

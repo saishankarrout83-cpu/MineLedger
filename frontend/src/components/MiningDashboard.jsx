@@ -24,6 +24,7 @@ export default function MiningDashboard({
   onOpenPayment,
   onOpenDual,
   onReviewBatch,
+  onOpenBatch,
 }) {
   const [filter, setFilter] = useState('ALL');
   const [search, setSearch] = useState('');
@@ -158,15 +159,16 @@ export default function MiningDashboard({
                     </td>
                     <td className="small muted">{b.notes || '—'}</td>
                     <td>
-                      <div style={{ display: 'flex', gap: 6 }}>
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        <button
+                          className={`btn ${b.status === 'PAID' ? 'btn-outline' : 'btn-accent'} btn-sm`}
+                          onClick={() => onOpenBatch && onOpenBatch(b)}
+                        >
+                          <CreditCard size={13} /> {b.status === 'PAID' ? 'View Receipt' : 'AI Billing & Pay'}
+                        </button>
                         {b.status === 'SUBMITTED' && (
                           <button className="btn btn-primary btn-sm" onClick={() => onReviewBatch && onReviewBatch(b.id, 'REVIEWED')}>
                             Mark Reviewed
-                          </button>
-                        )}
-                        {b.status !== 'PAID' && (
-                          <button className="btn btn-success btn-sm" onClick={() => onReviewBatch && onReviewBatch(b.id, 'PAID')}>
-                            Mark Paid
                           </button>
                         )}
                       </div>
