@@ -324,11 +324,11 @@ export default function OwnerDashboard({
                 <button className="btn btn-outline btn-sm" onClick={downloadCsv}>
                   <Download size={14} /> CSV
                 </button>
-                <a className="btn btn-outline btn-sm" href={api.exportUrl('xlsx')} download>
+                <a className="btn btn-outline btn-sm" style={{ textDecoration: 'none' }} href={api.exportUrl('xlsx')} download>
                   <FileSpreadsheet size={14} /> Excel
                 </a>
                 <button className="min-btn-amber" style={{ padding: '8px 16px', fontSize: 13 }} onClick={() => window.print()}>
-                  <Printer size={15} /> Print Hardcopy
+                  <Printer size={15} /> Print
                 </button>
               </div>
             </div>
