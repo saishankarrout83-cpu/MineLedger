@@ -21,6 +21,19 @@ export default function DriverDashboard({ data, currentUser, onUpload, onOpenCha
     }
   };
 
+  const useSample = async (filename, label) => {
+    try {
+      const resp = await fetch(api.fileUrl(filename));
+      if (!resp.ok) throw new Error('Sample file not available');
+      const blob = await resp.blob();
+      const sampleFile = new File([blob], filename, { type: blob.type || 'image/png' });
+      pickFile(sampleFile);
+      if (!note) setNote(label);
+    } catch {
+      // ignore
+    }
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!file) return;
@@ -108,9 +121,38 @@ export default function DriverDashboard({ data, currentUser, onUpload, onOpenCha
             />
           </div>
 
+          <div style={{ marginTop: 14, padding: '10px 12px', borderRadius: 10, background: '#f8fafc', border: '1px solid #e5e7eb' }}>
+            <div className="small" style={{ fontWeight: 600, color: '#475569', marginBottom: 7 }}>
+              Demo sample challans (tap to attach):
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                onClick={() => useSample('test_upload_valid_9005.png', 'Departure challan — Bauxite Ore')}
+              >
+                Sample 1: Bauxite Challan
+              </button>
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                onClick={() => useSample('sample_dual_transport_9006.png', 'Transport Challan (Stamped)')}
+              >
+                Sample 2: Transport Note
+              </button>
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                onClick={() => useSample('sample_dual_weighbridge_9006.png', 'Plant Weighbridge Slip')}
+              >
+                Sample 3: Weighbridge Slip
+              </button>
+            </div>
+          </div>
+
           <button
             className="min-btn-amber"
-            style={{ width: '100%', justifyContent: 'center', padding: '13px 18px', fontSize: 15 }}
+            style={{ width: '100%', justifyContent: 'center', padding: '13px 18px', fontSize: 15, marginTop: 14 }}
             type="submit"
             disabled={!file || uploading}
           >
