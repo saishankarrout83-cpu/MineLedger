@@ -7,9 +7,9 @@ import string
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import FastAPI, File, Form, Header, HTTPException, Query, UploadFile
+from fastapi import FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
 from ai_verifier import (
@@ -46,6 +46,17 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    origin = request.headers.get("origin") or "*"
+    print(f"[MineLedger Unhandled Error] {request.method} {request.url.path}: {exc}")
+    return JSONResponse(
+        status_code=500,
+        content={"detail": f"Server error: {str(exc)}"},
+        headers={"Access-Control-Allow-Origin": origin, "Access-Control-Allow-Credentials": "true"},
+    )
 
 
 @app.on_event("startup")
@@ -340,7 +351,12 @@ def _enrich_state(current_user: Dict[str, Any]) -> Dict[str, Any]:
         for t in scoped_trips:
             t["shared_with_depositor"] = True
 
-    driver_uploads = [c for c in scoped_challans if c.get("review_status") == "DRIVER_UPLOADED"]
+    driver_uploads = [
+        c
+        for c in scoped_challans
+        if c.get("review_status") == "DRIVER_UPLOADED"
+        or c.get("extraction_engine") in ("Pending Owner AI Scan", "PENDING_OWNER_SCAN")
+    ]
     # For owner register table, hide placeholder unextracted trips so only real extracted/existing trips appear
     if role == "truck_owner":
         pending_trip_ids = {c["trip_id"] for c in driver_uploads}
@@ -990,8 +1006,8 @@ async def driver_upload_challan(
             "ai_verdict": "AUTO_CLEAR",
             "anomalies_json": "[]",
             "comparison_json": "{}",
-            "extraction_engine": "Pending Owner AI Scan",
-            "review_status": "DRIVER_UPLOADED",
+            "extraction_engine": "PENDING_OWNER_SCAN",
+            "review_status": "PENDING",
         },
     )
 
@@ -1003,7 +1019,7 @@ async def driver_upload_challan(
         "file_name": chl["file_name"],
         "file_url": f"/api/files/{safe_name}",
         "truck_number": truck["registration_number"],
-        "status": "DRIVER_UPLOADED",
+        "status": "PENDING_OWNER_SCAN",
     }
 
 
@@ -1090,7 +1106,7 @@ def owner_extract_challan(challan_id: int, authorization: Optional[str] = Header
             "wb_no": extracted.get("wb_no"),
             "ocr_confidence": float(extracted.get("confidence") or 0.92),
             "extraction_engine": extracted.get("engine") or "Gemini Vision API",
-            "review_status": "EXTRACTED",
+            "review_status": "APPROVED",
         },
     )
 

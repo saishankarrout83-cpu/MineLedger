@@ -132,7 +132,7 @@ create table if not exists public.challans (
   comparison_json text not null default '{}',
   extraction_engine text not null default 'Gemini Vision API',
   review_status text not null default 'PENDING'
-    check (review_status in ('PENDING', 'APPROVED', 'REJECTED')),
+    check (review_status in ('PENDING', 'DRIVER_UPLOADED', 'OWNER_CONFIRMED', 'EXTRACTED', 'APPROVED', 'REJECTED')),
   created_at timestamptz not null default now()
 );
 

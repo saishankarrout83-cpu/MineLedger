@@ -175,7 +175,10 @@ export default function DriverDashboard({ data, currentUser, onUpload, onOpenCha
         ) : (
           <div className="clean-upload-list">
             {uploads.map((c) => {
-              const extracted = c.review_status !== 'DRIVER_UPLOADED';
+              const extracted =
+                c.review_status !== 'DRIVER_UPLOADED' &&
+                c.extraction_engine !== 'PENDING_OWNER_SCAN' &&
+                c.extraction_engine !== 'Pending Owner AI Scan';
               return (
                 <div key={c.id} className="clean-upload-row">
                   <img
