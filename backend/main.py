@@ -226,17 +226,31 @@ def _enrich_state(current_user: Dict[str, Any]) -> Dict[str, Any]:
         scoped_qr = []
         scoped_users = [sanitize_user(current_user)]
     else:
-        # mining_company sees their dispatched trips, fleet options, plants, AI lab & payments
-        scoped_trips = [t for t in enriched_trips if t["mining_company_id"] == uid]
-        trip_ids = {t["id"] for t in scoped_trips}
-        scoped_trucks = enriched_trucks
-        scoped_challans = [c for c in enriched_challans if c["trip_id"] in trip_ids]
-        scoped_payments = [p for p in enriched_payments if p["trip_id"] in trip_ids]
-        scoped_discs = [d for d in enriched_discs if d["trip_id"] in trip_ids]
-        scoped_logs = [l for l in logs if l.get("trip_id") in trip_ids or l.get("actor_role") == "mining_company"]
+        # Depositor (mining_company) ONLY sees trips & challans that a Truck Owner
+        # has explicitly granted permission & sent via register_batches.
         scoped_batches = [b for b in enriched_batches if b["depositor_id"] == uid]
+        shared_trip_ids = set()
+        for b in scoped_batches:
+            shared_trip_ids.update(b["trip_ids"])
+        scoped_trips = [t for t in enriched_trips if t["id"] in shared_trip_ids]
+        scoped_trucks = enriched_trucks
+        scoped_challans = [c for c in enriched_challans if c["trip_id"] in shared_trip_ids]
+        scoped_payments = [p for p in enriched_payments if p["trip_id"] in shared_trip_ids]
+        scoped_discs = [d for d in enriched_discs if d["trip_id"] in shared_trip_ids]
+        scoped_logs = [l for l in logs if l.get("trip_id") in shared_trip_ids or l.get("action") in ("REGISTER_SENT_TO_DEPOSITOR", "REGISTER_BATCH_REVIEWED")]
         scoped_qr = qr_registry
         scoped_users = [u for u in users if u["role"] in ("plant", "truck_owner") or u["id"] == uid]
+
+    # Also collect which trip_ids are already sent in a batch for this owner
+    if role == "truck_owner":
+        sent_ids = set()
+        for b in scoped_batches:
+            sent_ids.update(b["trip_ids"])
+        for t in scoped_trips:
+            t["shared_with_depositor"] = t["id"] in sent_ids
+    else:
+        for t in scoped_trips:
+            t["shared_with_depositor"] = True
 
     stats = {
         "total_trips": len(scoped_trips),

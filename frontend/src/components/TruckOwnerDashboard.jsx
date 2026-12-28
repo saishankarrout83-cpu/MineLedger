@@ -10,10 +10,10 @@ function getSubmissionState(trip) {
   if (trip.status === 'VERIFIED') {
     return { key: 'VERIFIED', label: 'Verified', cls: 'green' };
   }
-  if ((trip.challan_count || 0) > 0) {
-    return { key: 'SUBMITTED', label: 'Submitted', cls: 'blue' };
+  if (trip.shared_with_depositor) {
+    return { key: 'SUBMITTED', label: 'Sent to Depositor', cls: 'blue' };
   }
-  return { key: 'PENDING_UPLOAD', label: 'Not Submitted', cls: 'amber' };
+  return { key: 'PENDING_UPLOAD', label: 'Private (Not Sent)', cls: 'amber' };
 }
 
 export default function TruckOwnerDashboard({
@@ -407,7 +407,7 @@ export default function TruckOwnerDashboard({
         <div className="card-header">
           <div>
             <h3 className="card-title"><Send size={15} style={{ verticalAlign: 'middle', color: '#d97706' }} /> Send Virtual Register to Depositor</h3>
-            <div className="small muted">Transfer your recorded trips &amp; challan totals directly to the Depositor for verification and payment</div>
+            <div className="small muted">Private by default — the Depositor can ONLY see trips after you grant permission and send them here</div>
           </div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
             <input

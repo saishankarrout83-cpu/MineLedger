@@ -120,7 +120,7 @@ export default function MiningDashboard({
         <div className="card-header">
           <div>
             <h3 className="card-title">Received Registers from Truck Owners ({(data.batches || []).length})</h3>
-            <div className="small muted">Virtual registers transferred by truck owners for trip verification &amp; salary payment</div>
+            <div className="small muted">Privacy enforced — you only see trips &amp; challans after a Truck Owner sends their register to you</div>
           </div>
         </div>
         {(data.batches || []).length === 0 ? (
