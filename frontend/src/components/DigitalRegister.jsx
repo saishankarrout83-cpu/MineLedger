@@ -320,43 +320,42 @@ export default function DigitalRegister({ data }) {
           <table>
             <thead>
               <tr>
-                <th>Trip</th>
-                <th>Date</th>
+                <th>Date of Delivery</th>
+                <th>Trip Number</th>
+                <th>From (Origin)</th>
+                <th>To (Destination)</th>
+                <th>Gross Weight (MT)</th>
                 <th>Truck No.</th>
-                <th>Pass No / Ch.No</th>
-                <th>Trans. Net (MT)</th>
-                <th>WB Gate Entry</th>
-                <th>WB Net (MT)</th>
+                <th>Net (MT)</th>
                 <th>Submission</th>
-                <th>Dual Status</th>
                 <th>Amount</th>
-                <th>Trip Status</th>
                 <th>Payment / UTR</th>
               </tr>
             </thead>
             <tbody>
               {filteredTrips.length === 0 ? (
-                <tr><td colSpan="12" className="empty-state">No records match your search or filters.</td></tr>
+                <tr><td colSpan="10" className="empty-state">No records match your search or filters.</td></tr>
               ) : (
                 filteredTrips.map((t) => {
                   const tc = t.transport_challan;
                   const wb = t.weighbridge_slip;
-                  const rec = t.reconciliation || {};
                   const sub = submissionBadge(t);
-                  const recCls = rec.status === 'RECONCILED' ? 'green' : rec.status === 'MISMATCH' ? 'red' : rec.status === 'MINOR_VARIANCE' ? 'amber' : 'gray';
+                  const grossMt = tc?.gross_wt_mt ?? wb?.gross_wt_mt ?? t.dispatched_qty_mt;
+                  const netMt = wb?.net_wt_mt ?? tc?.net_wt_mt ?? t.received_qty_mt;
                   return (
                     <tr key={t.id}>
-                      <td style={{ fontWeight: 700 }}>{t.trip_code}</td>
-                      <td>{t.dispatch_date}</td>
+                      <td className="mono">{t.dispatch_date}</td>
+                      <td>
+                        <div style={{ fontWeight: 700 }} className="mono">{tc?.extracted_challan_no || t.expected_challan_no || t.trip_code}</div>
+                        <div className="small muted">{t.trip_code}</div>
+                      </td>
+                      <td>{t.origin_mine}</td>
+                      <td>{t.destination_plant}</td>
+                      <td className="mono" style={{ fontWeight: 700 }}>{grossMt !== null && grossMt !== undefined ? `${Number(grossMt).toFixed(3)} MT` : '—'}</td>
                       <td className="mono">{t.truck_number}</td>
-                      <td className="mono">{tc?.pass_no || wb?.pass_no || t.expected_challan_no}</td>
-                      <td className="mono">{tc ? (tc.net_wt_mt ?? tc.extracted_qty_mt) : t.dispatched_qty_mt}</td>
-                      <td className="mono">{wb?.gate_entry_no || '—'}</td>
-                      <td className="mono">{wb ? (wb.net_wt_mt ?? wb.extracted_qty_mt) : (t.received_qty_mt ?? '—')}</td>
+                      <td className="mono">{netMt !== null && netMt !== undefined ? `${Number(netMt).toFixed(3)} MT` : '—'}</td>
                       <td><span className={`badge ${sub.cls}`}>{sub.label}</span></td>
-                      <td><span className={`badge ${recCls}`}>{rec.status || 'INCOMPLETE'}</span></td>
                       <td className="mono" style={{ fontWeight: 700 }}>{formatINR(t.payment?.net_amount ?? t.expected_amount)}</td>
-                      <td><TripStatusBadge status={t.status} /></td>
                       <td>
                         <PaymentBadge status={t.payment?.status} />
                         {t.payment?.reference_no && (

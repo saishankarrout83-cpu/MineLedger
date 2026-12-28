@@ -282,6 +282,7 @@ export default function App() {
                   currentUser={user}
                   onRegisterTruck={(payload) => wrap(() => api.createTruck(payload), 'Truck registered successfully')}
                   onUploadChallan={(fd) => wrap(() => api.uploadChallan(fd), 'Challan scanned & verified by AI')}
+                  onScanToRegister={(fd) => wrap(() => api.scanToRegister(fd), 'Challan scanned & added to your digital register!')}
                   onOpenChallan={(c) => setSelectedChallan(c)}
                   onOpenDual={(t) => setSelectedDualTrip(t)}
                 />

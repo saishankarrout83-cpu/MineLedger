@@ -685,6 +685,208 @@ def approve_delivery(trip_id: int, authorization: Optional[str] = Header(default
     return {"trip_id": trip_id, "status": "VERIFIED", "payment": existing_pay}
 
 
+@app.post("/api/challans/scan-to-register")
+async def scan_challan_to_register(
+    file: UploadFile = File(...),
+    truck_id: Optional[int] = Form(None),
+    authorization: Optional[str] = Header(default=None),
+):
+    """
+    Simple AI Scan -> Auto-Save to Virtual Register endpoint.
+    Reads: date of delivery, originated place (from), destinated place (to),
+    trip/challan number, and gross weight — and creates a database record automatically.
+    """
+    owner = require_user(authorization)
+    require_role(owner, "truck_owner")
+
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+
+    file_hash = sha256_bytes(data)
+    safe_name = f"scan_{owner['id']}_{file_hash[:8]}_{_safe_filename(file.filename)}"
+    fp = UPLOADS_DIR / safe_name
+    fp.write_bytes(data)
+
+    owner_trucks = db.select("trucks", {"owner_id": owner["id"]})
+    selected_truck = None
+    if truck_id:
+        selected_truck = next((t for t in owner_trucks if t["id"] == truck_id), None)
+    if not selected_truck and owner_trucks:
+        selected_truck = owner_trucks[0]
+
+    # Pick depositor / mining company user for FK integrity
+    depositors = db.select("users", {"role": "mining_company"})
+    depositor = depositors[0] if depositors else owner
+    plants = db.select("users", {"role": "plant"})
+    plant_ref = plants[0] if plants else depositor
+
+    fallback_trip = {
+        "trip_code": f"TRP-{1001 + db.count('trips')}",
+        "truck_number": selected_truck["registration_number"] if selected_truck else "PENDING",
+        "expected_challan_no": "",
+        "dispatched_qty_mt": 0.0,
+        "dispatch_date": utcnow_iso()[:10],
+        "origin_mine": "Mine Pit (Verify)",
+        "destination_plant": "Destination Plant (Verify)",
+        "material": "Mineral Ore",
+    }
+
+    extracted = extract_challan_fields(
+        file_path=fp,
+        file_bytes=data,
+        file_name=file.filename or safe_name,
+        trip=fallback_trip,
+        stage="RECEIVED_STAMPED",
+    )
+
+    # Match truck from extracted plate if possible
+    if not truck_id and extracted.get("truck_number") and owner_trucks:
+        ext_norm = re.sub(r"[^A-Z0-9]", "", str(extracted["truck_number"]).upper())
+        for t in owner_trucks:
+            if re.sub(r"[^A-Z0-9]", "", t["registration_number"].upper()) == ext_norm:
+                selected_truck = t
+                break
+
+    if not selected_truck:
+        raise HTTPException(
+            status_code=400,
+            detail="Please register at least one truck before scanning a challan.",
+        )
+
+    # Check duplicate by SHA-256 hash or challan number
+    existing_challans = db.select("challans")
+    ext_trip_no = (
+        extracted.get("trip_number")
+        or extracted.get("challan_number")
+        or extracted.get("pass_no")
+        or f"TRP-{1001 + db.count('trips')}"
+    ).strip()
+    dup = next(
+        (
+            c
+            for c in existing_challans
+            if c.get("file_sha256") == file_hash
+            or (
+                ext_trip_no
+                and (c.get("extracted_challan_no") or "").strip().upper() == ext_trip_no.upper()
+            )
+        ),
+        None,
+    )
+
+    delivery_date = extracted.get("date") or utcnow_iso()[:10]
+    origin_place = extracted.get("origin") or "Mine Origin (Review)"
+    dest_place = extracted.get("destination") or "Destination Plant (Review)"
+    gross_wt = extracted.get("gross_wt_mt")
+    net_wt = extracted.get("net_wt_mt") or extracted.get("quantity_mt")
+    recorded_wt = float(gross_wt if gross_wt is not None else (net_wt if net_wt is not None else 0.0))
+
+    # Create unique trip_code for DB
+    base_code = f"TRP-{1001 + db.count('trips')}"
+    trip_code = base_code
+    if db.get_one("trips", {"trip_code": trip_code}):
+        trip_code = f"{base_code}-{random.randint(10, 99)}"
+
+    trip = db.insert(
+        "trips",
+        {
+            "trip_code": trip_code,
+            "mining_company_id": depositor["id"],
+            "plant_id": plant_ref["id"],
+            "truck_id": selected_truck["id"],
+            "driver_name": selected_truck["driver_name"],
+            "material": extracted.get("material") or "Mineral Ore",
+            "origin_mine": origin_place,
+            "destination_plant": dest_place,
+            "expected_challan_no": ext_trip_no,
+            "dispatched_qty_mt": recorded_wt,
+            "received_qty_mt": float(net_wt) if net_wt is not None else recorded_wt,
+            "rate_per_mt": 480.0,
+            "status": "DISCREPANCY" if dup else "UNLOADED",
+            "dispatch_date": delivery_date,
+            "notes": f"Auto-logged by AI scan from {file.filename}",
+        },
+    )
+
+    anomalies = []
+    if dup:
+        anomalies.append({
+            "code": "DUPLICATE_CHALLAN",
+            "severity": "CRITICAL",
+            "message": f"Possible duplicate of Challan #{dup['id']} (same document or challan number).",
+        })
+
+    chl = db.insert(
+        "challans",
+        {
+            "trip_id": trip["id"],
+            "stage": "RECEIVED_STAMPED",
+            "uploaded_by_id": owner["id"],
+            "file_name": file.filename or safe_name,
+            "stored_path": safe_name,
+            "file_sha256": file_hash,
+            "raw_text": extracted.get("raw_text") or "",
+            "extracted_challan_no": ext_trip_no,
+            "extracted_truck_no": extracted.get("truck_number") or selected_truck["registration_number"],
+            "extracted_qty_mt": recorded_wt,
+            "extracted_date": delivery_date,
+            "extracted_destination": dest_place,
+            "extracted_material": extracted.get("material") or "Mineral Ore",
+            "extracted_qr_token": extracted.get("qr_token"),
+            "has_received_stamp": bool(extracted.get("has_received_stamp")),
+            "doc_type": extracted.get("doc_type") or "TRANSPORT_CHALLAN",
+            "pass_no": extracted.get("pass_no"),
+            "permit_no": extracted.get("permit_no"),
+            "eway_bill": extracted.get("eway_bill"),
+            "transporter_name": extracted.get("transporter_name"),
+            "grade": extracted.get("grade"),
+            "gross_wt_mt": gross_wt if gross_wt is not None else recorded_wt,
+            "tare_wt_mt": extracted.get("tare_wt_mt"),
+            "net_wt_mt": net_wt,
+            "gate_entry_no": extracted.get("gate_entry_no"),
+            "po_no": extracted.get("po_no"),
+            "hsn_code": extracted.get("hsn_code"),
+            "wb_no": extracted.get("wb_no"),
+            "qr_status": "NOT_PRESENT",
+            "duplicate_detected": bool(dup),
+            "duplicate_of_id": dup["id"] if dup else None,
+            "assignment_match_score": 0 if dup else 100,
+            "ocr_confidence": float(extracted.get("confidence") or 0.9),
+            "risk_score": 50 if dup else 0,
+            "ai_verdict": "FLAGGED" if dup else "AUTO_CLEAR",
+            "anomalies_json": json.dumps(anomalies),
+            "comparison_json": json.dumps({}),
+            "extraction_engine": extracted.get("engine") or "Gemini Vision API",
+            "review_status": "PENDING",
+        },
+    )
+
+    _log(
+        owner["name"],
+        owner["role"],
+        "CHALLAN_AUTO_LOGGED",
+        f"AI scanned {file.filename} -> {ext_trip_no} | {delivery_date} | {origin_place} -> {dest_place} | Gross {recorded_wt:.3f} MT.",
+        trip["id"],
+    )
+
+    return {
+        "trip_id": trip["id"],
+        "trip_code": trip["trip_code"],
+        "challan_id": chl["id"],
+        "duplicate_detected": bool(dup),
+        "engine": extracted.get("engine"),
+        "extracted_record": {
+            "date_of_delivery": delivery_date,
+            "origin": origin_place,
+            "destination": dest_place,
+            "trip_number": ext_trip_no,
+            "gross_weight_mt": round(recorded_wt, 3),
+            "truck_number": extracted.get("truck_number") or selected_truck["registration_number"],
+        },
+    }
+
+
 @app.post("/api/challans/upload")
 async def upload_challan(
     trip_id: int = Form(...),

@@ -21,16 +21,20 @@ export default function TruckOwnerDashboard({
   currentUser,
   onRegisterTruck,
   onUploadChallan,
+  onScanToRegister,
   onOpenChallan,
   onOpenDual,
 }) {
   const [showTruckModal, setShowTruckModal] = useState(false);
+  const [selectedTruckId, setSelectedTruckId] = useState(data.trucks[0]?.id || '');
   const [selectedTripId, setSelectedTripId] = useState(data.trips[0]?.id || '');
   const [stage, setStage] = useState('RECEIVED_STAMPED');
   const [docType, setDocType] = useState('TRANSPORT_CHALLAN');
   const [file, setFile] = useState(null);
   const [drag, setDrag] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [lastScanned, setLastScanned] = useState(null);
+  const [uploadMode, setUploadMode] = useState('quick'); // quick (AI auto-log) | trip (attach to existing trip)
   const [search, setSearch] = useState('');
   const [truckFilter, setTruckFilter] = useState('ALL');
   const [subFilter, setSubFilter] = useState('ALL');
@@ -124,17 +128,25 @@ export default function TruckOwnerDashboard({
     setUploading(true);
     try {
       const fd = new FormData();
-      fd.append('trip_id', String(selectedTripId || data.trips[0]?.id));
-      fd.append('stage', stage);
-      fd.append('doc_type', docType);
-      fd.append('file', file);
-      Object.entries(overrides).forEach(([k, v]) => {
-        if (v !== '') fd.append(k, v);
-      });
-      const res = await onUploadChallan(fd);
-      setFile(null);
-      setOverrides({ override_challan_no: '', override_truck_no: '', override_qty_mt: '', override_qr_token: '' });
-      if (res) onOpenChallan(res);
+      if (uploadMode === 'quick' && onScanToRegister) {
+        fd.append('file', file);
+        if (selectedTruckId) fd.append('truck_id', String(selectedTruckId));
+        const res = await onScanToRegister(fd);
+        setFile(null);
+        if (res?.extracted_record) setLastScanned(res);
+      } else {
+        fd.append('trip_id', String(selectedTripId || data.trips[0]?.id));
+        fd.append('stage', stage);
+        fd.append('doc_type', docType);
+        fd.append('file', file);
+        Object.entries(overrides).forEach(([k, v]) => {
+          if (v !== '') fd.append(k, v);
+        });
+        const res = await onUploadChallan(fd);
+        setFile(null);
+        setOverrides({ override_challan_no: '', override_truck_no: '', override_qty_mt: '', override_qr_token: '' });
+        if (res) onOpenChallan(res);
+      }
     } finally {
       setUploading(false);
     }
@@ -181,11 +193,31 @@ export default function TruckOwnerDashboard({
         <div className="card">
           <div className="card-header">
             <div>
-              <h3 className="card-title"><Sparkles size={15} style={{ verticalAlign: 'middle', color: '#d97706' }} /> Upload Challan for AI Verification</h3>
-              <div className="small muted">Gemini Vision extracts challan no., truck no., qty, date, destination & QR token</div>
+              <h3 className="card-title"><Sparkles size={15} style={{ verticalAlign: 'middle', color: '#d97706' }} /> Scan Challan &amp; Auto-Log Trip</h3>
+              <div className="small muted">AI extracts Date of Delivery, From, To, Trip Number &amp; Gross Weight straight to your register</div>
+            </div>
+            <div className="pill-tabs">
+              <button type="button" className={`pill-tab ${uploadMode === 'quick' ? 'active' : ''}`} onClick={() => setUploadMode('quick')}>
+                Quick Scan (Auto-Log)
+              </button>
+              <button type="button" className={`pill-tab ${uploadMode === 'trip' ? 'active' : ''}`} onClick={() => setUploadMode('trip')}>
+                Attach to Trip
+              </button>
             </div>
           </div>
           <form className="card-body" onSubmit={handleUploadSubmit}>
+            {uploadMode === 'quick' ? (
+              <div className="form-group" style={{ marginBottom: 12 }}>
+                <label>Truck (optional — AI also reads it from photo)</label>
+                <select value={selectedTruckId} onChange={(e) => setSelectedTruckId(e.target.value)}>
+                  {data.trucks.map((tr) => (
+                    <option key={tr.id} value={tr.id}>
+                      {tr.registration_number} ({tr.driver_name})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : (
             <div className="form-grid" style={{ marginBottom: 12 }}>
               <div className="form-group">
                 <label>Select Trip</label>
@@ -220,6 +252,7 @@ export default function TruckOwnerDashboard({
                 </select>
               </div>
             </div>
+            )}
 
             <div
               className={`dropzone ${drag ? 'drag' : ''}`}
@@ -275,9 +308,27 @@ export default function TruckOwnerDashboard({
             <div style={{ marginTop: 14, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <span className="small muted">Upload any PNG/JPG/PDF, or test with the samples below</span>
               <button className="btn btn-accent" type="submit" disabled={!file || uploading}>
-                {uploading ? 'Scanning with AI…' : 'Upload & Run AI Check'}
+                {uploading ? 'Scanning with AI…' : uploadMode === 'quick' ? 'Scan & Save to Register' : 'Upload & Run AI Check'}
               </button>
             </div>
+
+            {lastScanned?.extracted_record && (
+              <div className={`alert ${lastScanned.duplicate_detected ? 'danger' : 'success'}`} style={{ marginTop: 12, flexDirection: 'column', gap: 6 }}>
+                <strong>
+                  {lastScanned.duplicate_detected
+                    ? `Saved (${lastScanned.trip_code}) — Possible Duplicate Flagged!`
+                    : `Auto-Logged to Digital Register (${lastScanned.trip_code})`}
+                </strong>
+                <div className="small" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '4px 12px', width: '100%' }}>
+                  <span>Date of Delivery: <strong className="mono">{lastScanned.extracted_record.date_of_delivery}</strong></span>
+                  <span>Trip Number: <strong className="mono">{lastScanned.extracted_record.trip_number}</strong></span>
+                  <span>From (Origin): <strong>{lastScanned.extracted_record.origin}</strong></span>
+                  <span>To (Destination): <strong>{lastScanned.extracted_record.destination}</strong></span>
+                  <span>Gross Weight: <strong className="mono">{lastScanned.extracted_record.gross_weight_mt} MT</strong></span>
+                  <span>Truck No: <strong className="mono">{lastScanned.extracted_record.truck_number}</strong></span>
+                </div>
+              </div>
+            )}
 
             <div
               style={{

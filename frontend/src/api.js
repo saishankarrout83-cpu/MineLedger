@@ -106,6 +106,12 @@ export const api = {
       body: formData,
     }),
 
+  scanToRegister: (formData) =>
+    request('/challans/scan-to-register', {
+      method: 'POST',
+      body: formData,
+    }),
+
   reviewChallan: (challanId, status) =>
     request(`/challans/${challanId}/review`, {
       method: 'POST',

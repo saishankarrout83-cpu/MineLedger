@@ -71,6 +71,7 @@ def _extract_with_gemini(file_bytes: bytes, file_name: str) -> Optional[Dict[str
         "{\n"
         '  "doc_type": "TRANSPORT_CHALLAN" or "WEIGHBRIDGE_SLIP",\n'
         '  "challan_number": "string or null",\n'
+        '  "trip_number": "string or null (Trip No, Challan No, or Pass No)",\n'
         '  "pass_no": "string or null (Pass No. or Ch.No)",\n'
         '  "permit_no": "string or null",\n'
         '  "eway_bill": "string or null",\n'
@@ -82,8 +83,9 @@ def _extract_with_gemini(file_bytes: bytes, file_name: str) -> Optional[Dict[str
         '  "tare_wt_mt": number or null,\n'
         '  "net_wt_mt": number or null,\n'
         '  "quantity_mt": number or null (same as net_wt_mt),\n'
-        '  "date": "YYYY-MM-DD or string or null",\n'
-        '  "destination": "string or null",\n'
+        '  "date": "YYYY-MM-DD or string or null (Date of Delivery)",\n'
+        '  "origin": "string or null (Originated Place / From / Consignor Mine)",\n'
+        '  "destination": "string or null (Destinated Place / To / Consignee Plant)",\n'
         '  "gate_entry_no": "string or null",\n'
         '  "po_no": "string or null",\n'
         '  "hsn_code": "string or null",\n'
@@ -219,7 +221,11 @@ def _parse_text_fields(text: str) -> Dict[str, Any]:
         if m:
             out["date"] = f"{m.group(3)}-{m.group(2)}-{m.group(1)}"
 
-    m = re.search(r"^\s*(?:DESTINATION|CONSIGNEE|PLANT|DELIVERY\s*TO)\s*[:\-]\s*([^\n]+)", text, re.I | re.M)
+    m = re.search(r"^\s*(?:ORIGIN|FROM|CONSIGNOR|LOADING\s*LOCATION|SUPPLIER)\s*[:\-]\s*([^\n]+)", text, re.I | re.M)
+    if m:
+        out["origin"] = m.group(1).strip()[:120]
+
+    m = re.search(r"^\s*(?:DESTINATION|CONSIGNEE|PLANT|TO|DELIVERY\s*TO)\s*[:\-]\s*([^\n]+)", text, re.I | re.M)
     if m:
         out["destination"] = m.group(1).strip()[:120]
 
@@ -262,6 +268,7 @@ def extract_challan_fields(
         return {
             "doc_type": manual_overrides.get("doc_type") or gemini_result.get("doc_type") or default_doc_type,
             "challan_number": manual_overrides.get("challan_number") or gemini_result.get("challan_number"),
+            "trip_number": manual_overrides.get("trip_number") or gemini_result.get("trip_number") or gemini_result.get("challan_number") or gemini_result.get("pass_no"),
             "pass_no": manual_overrides.get("pass_no") or gemini_result.get("pass_no"),
             "permit_no": manual_overrides.get("permit_no") or gemini_result.get("permit_no"),
             "eway_bill": manual_overrides.get("eway_bill") or gemini_result.get("eway_bill"),
@@ -274,6 +281,7 @@ def extract_challan_fields(
             "net_wt_mt": net_wt,
             "quantity_mt": net_wt,
             "date": manual_overrides.get("date") or gemini_result.get("date"),
+            "origin": manual_overrides.get("origin") or gemini_result.get("origin"),
             "destination": manual_overrides.get("destination") or gemini_result.get("destination"),
             "gate_entry_no": manual_overrides.get("gate_entry_no") or gemini_result.get("gate_entry_no"),
             "po_no": manual_overrides.get("po_no") or gemini_result.get("po_no"),
@@ -338,6 +346,7 @@ def extract_challan_fields(
         "net_wt_mt": net_wt,
         "quantity_mt": net_wt,
         "date": manual_overrides.get("date") or parsed.get("date") or trip.get("dispatch_date"),
+        "origin": manual_overrides.get("origin") or parsed.get("origin") or trip.get("origin_mine"),
         "destination": manual_overrides.get("destination") or parsed.get("destination") or trip.get("destination_plant"),
         "gate_entry_no": manual_overrides.get("gate_entry_no") or parsed.get("gate_entry_no"),
         "po_no": manual_overrides.get("po_no") or parsed.get("po_no"),
