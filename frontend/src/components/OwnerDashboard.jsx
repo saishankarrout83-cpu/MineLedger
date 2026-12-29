@@ -18,6 +18,43 @@ import {
 } from 'lucide-react';
 import { api, formatDate, formatINR } from '../api';
 
+function splitTonnesKg(mt) {
+  const totalKg = Math.round(Math.max(0, Number(mt || 0)) * 1000);
+  return {
+    tonnes: Math.floor(totalKg / 1000),
+    kg: totalKg % 1000,
+    totalKg,
+  };
+}
+
+function splitRsP(amount) {
+  const totalPaise = Math.round(Math.max(0, Number(amount || 0)) * 100);
+  return {
+    rs: Math.floor(totalPaise / 100),
+    p: String(totalPaise % 100).padStart(2, '0'),
+  };
+}
+
+function numberToIndianWords(num) {
+  const n = Math.floor(Math.max(0, Number(num || 0)));
+  if (n === 0) return 'Zero';
+  const a = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten',
+    'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
+  const b = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+  const twoDigits = (x) => (x < 20 ? a[x] : `${b[Math.floor(x / 10)]}${x % 10 ? ' ' + a[x % 10] : ''}`);
+  const threeDigits = (x) => {
+    if (x < 100) return twoDigits(x);
+    return `${a[Math.floor(x / 100)]} Hundred${x % 100 ? ' ' + twoDigits(x % 100) : ''}`;
+  };
+  let rem = n;
+  const parts = [];
+  if (rem >= 10000000) { parts.push(`${twoDigits(Math.floor(rem / 10000000))} Crore`); rem %= 10000000; }
+  if (rem >= 100000) { parts.push(`${twoDigits(Math.floor(rem / 100000))} Lakh`); rem %= 100000; }
+  if (rem >= 1000) { parts.push(`${twoDigits(Math.floor(rem / 1000))} Thousand`); rem %= 1000; }
+  if (rem > 0) parts.push(threeDigits(rem));
+  return parts.join(' ');
+}
+
 export default function OwnerDashboard({
   data,
   currentUser,
@@ -43,6 +80,14 @@ export default function OwnerDashboard({
   const [editingTrip, setEditingTrip] = useState(null);
   const [editForm, setEditForm] = useState({});
   const [savingEdit, setSavingEdit] = useState(false);
+  const [billMeta, setBillMeta] = useState({
+    to_party: '',
+    bank_ac: '',
+    ifsc: '',
+    pan: '',
+    material_desc: 'Iron / Mn Ore / Fines',
+    week_ending: new Date().toISOString().slice(0, 10),
+  });
   const [uploadingDirect, setUploadingDirect] = useState(false);
   const [lastExtracted, setLastExtracted] = useState(null);
   const directFileRef = useRef();
@@ -101,12 +146,18 @@ export default function OwnerDashboard({
     const lineRate = rateNum > 0 ? rateNum : Number(t.rate_per_mt || 480);
     const amount = payableMt * lineRate;
     const isPaid = t.status === 'PAID' || t.payment?.status === 'PAID';
-    return { ...t, grossMt, payableMt, lineRate, amount, isPaid };
+    const wt = splitTonnesKg(payableMt);
+    const amt = splitRsP(amount);
+    const bookPass = t.transport_challan?.pass_no || t.weighbridge_slip?.pass_no || t.expected_challan_no || t.trip_code;
+    return { ...t, grossMt, payableMt, lineRate, amount, isPaid, wt, amt, bookPass };
   });
 
   const totalGrossMt = rows.reduce((s, r) => s + r.grossMt, 0);
-  const totalPayableMt = rows.reduce((s, r) => s + r.payableMt, 0);
+  const totalPayableKg = rows.reduce((s, r) => s + r.wt.totalKg, 0);
+  const totalTKg = { tonnes: Math.floor(totalPayableKg / 1000), kg: totalPayableKg % 1000 };
+  const totalPayableMt = totalPayableKg / 1000;
   const totalBilling = rows.reduce((s, r) => s + r.amount, 0);
+  const totalAmtParts = splitRsP(totalBilling);
   const totalPaidAmt = rows.filter((r) => r.isPaid).reduce((s, r) => s + r.amount, 0);
   const totalPendingAmt = rows.filter((r) => !r.isPaid).reduce((s, r) => s + r.amount, 0);
 
@@ -208,21 +259,48 @@ export default function OwnerDashboard({
   };
 
   const downloadCsv = () => {
-    const headers = ['Date of Delivery', 'Trip / Challan No', 'Truck No', 'Driver', 'From (Origin)', 'To (Destination)', 'Gross Wt (MT)', 'Net Wt (MT)', 'Rate (INR/MT)', 'Amount (INR)', 'Payment Status'];
+    const headers = [
+      'Date',
+      'Book / Pass No.',
+      'From',
+      'To',
+      'Truck No.',
+      'Trips',
+      'Tonnes',
+      'Kg',
+      'Rate per Tonne (INR)',
+      'Amount (Rs.)',
+      'Amount (P.)',
+      'Payment Status',
+    ];
     const body = rows.map((r) => [
       r.dispatch_date,
-      r.expected_challan_no || r.trip_code,
-      r.truck_number,
-      r.driver_name,
+      r.bookPass,
       r.origin_mine,
       r.destination_plant,
-      r.grossMt.toFixed(3),
-      r.payableMt.toFixed(3),
+      r.truck_number,
+      1,
+      r.wt.tonnes,
+      String(r.wt.kg).padStart(3, '0'),
       r.lineRate.toFixed(2),
-      r.amount.toFixed(2),
+      r.amt.rs,
+      r.amt.p,
       r.isPaid ? 'Paid' : 'Pending',
     ]);
-    body.push(['TOTAL', `${rows.length} Trips`, '', '', '', '', totalGrossMt.toFixed(3), totalPayableMt.toFixed(3), '', totalBilling.toFixed(2), `Paid: ${totalPaidAmt.toFixed(2)} | Pending: ${totalPendingAmt.toFixed(2)}`]);
+    body.push([
+      'TOTAL',
+      '',
+      '',
+      '',
+      '',
+      rows.length,
+      totalTKg.tonnes,
+      String(totalTKg.kg).padStart(3, '0'),
+      '',
+      totalAmtParts.rs,
+      totalAmtParts.p,
+      `Paid: ${totalPaidAmt.toFixed(2)} | Pending: ${totalPendingAmt.toFixed(2)}`,
+    ]);
     const escape = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const csv = [headers.map(escape).join(','), ...body.map((r) => r.map(escape).join(','))].join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -236,19 +314,24 @@ export default function OwnerDashboard({
 
   return (
     <div>
-      {/* Print-Only Formal Hardcopy Header */}
-      <div className="print-only print-statement-head">
-        <div>
-          <h1 style={{ margin: 0, fontSize: 22 }}>TRANSPORTATION BILLING STATEMENT</h1>
-          <div style={{ fontSize: 13, color: '#475569', marginTop: 4 }}>
-            <strong>{currentUser.organization}</strong> • Owner: {currentUser.name}
-            {currentUser.phone ? ` • ${currentUser.phone}` : ''}
-          </div>
+      {/* Print-Only Formal Transport Contractor Bill Header */}
+      <div className="print-only print-bill-header">
+        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8, fontSize: 13 }}>
+          <div><strong>To:</strong> {billMeta.to_party || '____________________________________'}</div>
+          <div><strong>Dr.</strong></div>
         </div>
-        <div style={{ textAlign: 'right', fontSize: 12.5, color: '#334155' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: '4px 20px', fontSize: 12.5, paddingBottom: 10, borderBottom: '1px solid #334155' }}>
+          <div><strong>Transport Contractor:</strong> {currentUser.organization} ({currentUser.name})</div>
+          <div><strong>Mob.:</strong> {currentUser.phone || '______________________'}</div>
+          <div><strong>BANK A/c No.:</strong> {billMeta.bank_ac || '______________________'}</div>
           <div><strong>Date:</strong> {new Date().toLocaleDateString('en-IN')}</div>
-          <div><strong>Total Trips:</strong> {rows.length}</div>
-          <div><strong>Rate:</strong> {formatINR(rateNum)} / MT</div>
+          <div><strong>IFSC CODE:</strong> {billMeta.ifsc || '______________________'}</div>
+          <div><strong>Truck No.:</strong> {data.trucks.map((t) => t.registration_number).join(', ') || '—'}</div>
+          <div><strong>PAN:</strong> {billMeta.pan || '______________________'}</div>
+          <div><strong>Week Ending:</strong> {billMeta.week_ending || '—'}</div>
+        </div>
+        <div style={{ fontSize: 12, marginTop: 8, textAlign: 'center', color: '#334155' }}>
+          Being the charges for Transporting <strong>{billMeta.material_desc}</strong> (Including charges for loading and unloading of Truck)
         </div>
       </div>
 
@@ -401,63 +484,106 @@ export default function OwnerDashboard({
               </div>
             </div>
 
-            <div className="no-print clean-toolbar">
-              <div style={{ position: 'relative' }}>
-                <Search size={14} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: '#64748b' }} />
-                <input
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search date, trip no., truck, place…"
-                  style={{ paddingLeft: 30, width: 250 }}
-                />
+            <div className="no-print clean-toolbar" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+                <div style={{ position: 'relative' }}>
+                  <Search size={14} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: '#64748b' }} />
+                  <input
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Search date, pass no., from, to…"
+                    style={{ paddingLeft: 30, width: 250 }}
+                  />
+                </div>
+
+                <div className="clean-rate-box">
+                  <label>Rate per Tonne (₹)</label>
+                  <input
+                    type="number"
+                    min="1"
+                    value={ratePerMt}
+                    onChange={(e) => setRatePerMt(e.target.value)}
+                    style={{ width: 96 }}
+                  />
+                  <button className="btn btn-outline btn-sm" disabled={savingRate} onClick={handleSaveRate}>
+                    {savingRate ? 'Saving…' : 'Save Rate'}
+                  </button>
+                </div>
               </div>
 
-              <div className="clean-rate-box">
-                <label>Rate (₹ / MT)</label>
-                <input
-                  type="number"
-                  min="1"
-                  value={ratePerMt}
-                  onChange={(e) => setRatePerMt(e.target.value)}
-                  style={{ width: 96 }}
-                />
-                <button className="btn btn-outline btn-sm" disabled={savingRate} onClick={handleSaveRate}>
-                  {savingRate ? 'Saving…' : 'Save Rate'}
-                </button>
-              </div>
+              <details>
+                <summary className="small muted" style={{ cursor: 'pointer', fontWeight: 600 }}>
+                  Bill header details for Print (To party, Bank A/c, IFSC, PAN, Week Ending)
+                </summary>
+                <div className="form-grid" style={{ marginTop: 10, gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))' }}>
+                  <div className="form-group">
+                    <label>To (Depositor / Party)</label>
+                    <input value={billMeta.to_party} onChange={(e) => setBillMeta({ ...billMeta, to_party: e.target.value })} placeholder="Company / Depositor name" />
+                  </div>
+                  <div className="form-group">
+                    <label>Bank A/c No.</label>
+                    <input value={billMeta.bank_ac} onChange={(e) => setBillMeta({ ...billMeta, bank_ac: e.target.value })} placeholder="Optional" />
+                  </div>
+                  <div className="form-group">
+                    <label>IFSC Code</label>
+                    <input value={billMeta.ifsc} onChange={(e) => setBillMeta({ ...billMeta, ifsc: e.target.value })} placeholder="Optional" />
+                  </div>
+                  <div className="form-group">
+                    <label>PAN</label>
+                    <input value={billMeta.pan} onChange={(e) => setBillMeta({ ...billMeta, pan: e.target.value })} placeholder="Optional" />
+                  </div>
+                  <div className="form-group">
+                    <label>Week Ending</label>
+                    <input type="date" value={billMeta.week_ending} onChange={(e) => setBillMeta({ ...billMeta, week_ending: e.target.value })} />
+                  </div>
+                </div>
+              </details>
             </div>
 
             <div className="table-wrap">
-              <table className="clean-table">
+              <table className="clean-table bill-table">
                 <thead>
                   <tr>
-                    <th>Date</th>
-                    <th>Trip / Challan No.</th>
-                    <th>Truck</th>
-                    <th>From → To</th>
-                    <th style={{ textAlign: 'right' }}>Gross (MT)</th>
-                    <th style={{ textAlign: 'right' }}>Net (MT)</th>
-                    <th style={{ textAlign: 'right' }}>Amount (₹)</th>
-                    <th style={{ textAlign: 'center' }}>Payment</th>
-                    <th className="no-print" style={{ textAlign: 'right' }}>Actions</th>
+                    <th rowSpan="2">Date</th>
+                    <th rowSpan="2">Book / Pass No.</th>
+                    <th rowSpan="2">From</th>
+                    <th rowSpan="2">To</th>
+                    <th colSpan="3" style={{ textAlign: 'center', borderBottom: '1px solid #e5e7eb' }}>Quantity Transported</th>
+                    <th rowSpan="2" style={{ textAlign: 'right' }}>Rate /<br />Tonne</th>
+                    <th colSpan="2" style={{ textAlign: 'center', borderBottom: '1px solid #e5e7eb' }}>Amount</th>
+                    <th rowSpan="2" style={{ textAlign: 'center' }} className="no-print">Payment</th>
+                    <th rowSpan="2" className="no-print" style={{ textAlign: 'right' }}>Actions</th>
+                  </tr>
+                  <tr>
+                    <th style={{ textAlign: 'center' }}>Trips</th>
+                    <th style={{ textAlign: 'right' }}>Tonnes</th>
+                    <th style={{ textAlign: 'right' }}>Kg</th>
+                    <th style={{ textAlign: 'right' }}>Rs.</th>
+                    <th style={{ textAlign: 'right' }}>P.</th>
                   </tr>
                 </thead>
                 <tbody>
                   {rows.length === 0 ? (
-                    <tr><td colSpan="9" className="clean-empty">No extracted trips yet. Scan a driver challan photo above!</td></tr>
+                    <tr><td colSpan="12" className="clean-empty">No extracted trips yet. Scan a driver challan photo above!</td></tr>
                   ) : (
                     rows.map((r) => {
                       const latest = r.challans?.[0];
                       return (
                         <tr key={r.id}>
                           <td className="mono">{r.dispatch_date}</td>
-                          <td className="mono" style={{ fontWeight: 600 }}>{r.expected_challan_no || r.trip_code}</td>
-                          <td className="mono">{r.truck_number}</td>
-                          <td>{r.origin_mine} → {r.destination_plant}</td>
-                          <td className="mono" style={{ textAlign: 'right' }}>{r.grossMt.toFixed(2)}</td>
-                          <td className="mono" style={{ textAlign: 'right' }}>{r.payableMt.toFixed(2)}</td>
-                          <td className="mono" style={{ textAlign: 'right', fontWeight: 700 }}>{formatINR(r.amount)}</td>
-                          <td style={{ textAlign: 'center' }}>
+                          <td>
+                            <div className="mono" style={{ fontWeight: 600 }}>{r.bookPass}</div>
+                            <div className="small muted mono">{r.truck_number}</div>
+                          </td>
+                          <td>{r.origin_mine}</td>
+                          <td>{r.destination_plant}</td>
+                          <td className="mono" style={{ textAlign: 'center' }}>1</td>
+                          <td className="mono" style={{ textAlign: 'right', fontWeight: 600 }}>{r.wt.tonnes}</td>
+                          <td className="mono" style={{ textAlign: 'right' }}>{String(r.wt.kg).padStart(3, '0')}</td>
+                          <td className="mono" style={{ textAlign: 'right' }}>{r.lineRate.toFixed(0)}</td>
+                          <td className="mono" style={{ textAlign: 'right', fontWeight: 700 }}>{r.amt.rs.toLocaleString('en-IN')}</td>
+                          <td className="mono" style={{ textAlign: 'right' }}>{r.amt.p}</td>
+                          <td style={{ textAlign: 'center' }} className="no-print">
                             <button
                               type="button"
                               className={`clean-pill ${r.isPaid ? 'green' : 'amber'}`}
@@ -483,7 +609,7 @@ export default function OwnerDashboard({
                                 title="Delete accidental/duplicate trip"
                                 style={{ color: '#dc2626' }}
                                 onClick={() => {
-                                  if (window.confirm(`Delete trip ${r.expected_challan_no || r.trip_code}? This cannot be undone.`)) {
+                                  if (window.confirm(`Delete trip ${r.bookPass}? This cannot be undone.`)) {
                                     onDeleteTrip(r.id);
                                   }
                                 }}
@@ -501,22 +627,38 @@ export default function OwnerDashboard({
                   <tfoot>
                     <tr className="clean-total-row">
                       <td colSpan="4">
-                        Total ({rows.length} Trips)
-                        <span className="small muted" style={{ fontWeight: 500, marginLeft: 10 }}>
+                        TOTAL
+                        <span className="small muted no-print" style={{ fontWeight: 500, marginLeft: 10 }}>
                           Paid: {formatINR(totalPaidAmt)} • Pending: {formatINR(totalPendingAmt)}
                         </span>
                       </td>
-                      <td className="mono" style={{ textAlign: 'right' }}>{totalGrossMt.toFixed(2)} MT</td>
-                      <td className="mono" style={{ textAlign: 'right' }}>{totalPayableMt.toFixed(2)} MT</td>
-                      <td className="mono" style={{ textAlign: 'right', fontSize: 16, color: '#059669' }}>
-                        {formatINR(totalBilling)}
+                      <td className="mono" style={{ textAlign: 'center' }}>{rows.length}</td>
+                      <td className="mono" style={{ textAlign: 'right' }}>{totalTKg.tonnes}</td>
+                      <td className="mono" style={{ textAlign: 'right' }}>{String(totalTKg.kg).padStart(3, '0')}</td>
+                      <td />
+                      <td className="mono" style={{ textAlign: 'right', fontSize: 15.5, color: '#059669' }}>
+                        {totalAmtParts.rs.toLocaleString('en-IN')}
                       </td>
+                      <td className="mono" style={{ textAlign: 'right', color: '#059669' }}>{totalAmtParts.p}</td>
                       <td colSpan="2" className="no-print" />
                     </tr>
                   </tfoot>
                 )}
               </table>
             </div>
+
+            {rows.length > 0 && (
+              <div style={{ padding: '12px 24px', borderTop: '1px solid #f1f5f9', fontSize: 13, color: '#334155', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                <span>
+                  <strong>Rupees:</strong>{' '}
+                  {numberToIndianWords(totalAmtParts.rs)}
+                  {totalAmtParts.p !== '00' ? ` and ${numberToIndianWords(Number(totalAmtParts.p))} Paise` : ''} Only
+                </span>
+                <span className="muted">
+                  <strong>Encl. (s):</strong> {rows.length} Challan Copies &nbsp;•&nbsp; <strong>E. &amp; O. E.</strong>
+                </span>
+              </div>
+            )}
 
             {/* Print-Only Signature Block for Depositor Hardcopy Submission */}
             <div className="print-only print-signatures">
