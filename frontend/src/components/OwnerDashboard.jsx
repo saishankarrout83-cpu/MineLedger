@@ -113,6 +113,13 @@ export default function OwnerDashboard({
   const filteredTrips = useMemo(() => {
     const q = search.trim().toLowerCase();
     return data.trips.filter((t) => {
+      if (
+        (t.expected_challan_no || '').toUpperCase() === 'PENDING' ||
+        t.origin_mine === 'Pending AI Scan' ||
+        t.destination_plant === 'Pending AI Scan'
+      ) {
+        return false;
+      }
       if (!q) return true;
       return [
         t.trip_code,

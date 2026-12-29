@@ -357,10 +357,17 @@ def _enrich_state(current_user: Dict[str, Any]) -> Dict[str, Any]:
         if c.get("review_status") == "DRIVER_UPLOADED"
         or c.get("extraction_engine") in ("Pending Owner AI Scan", "PENDING_OWNER_SCAN")
     ]
-    # For owner register table, hide placeholder unextracted trips so only real extracted/existing trips appear
+    # Never include unscanned "Pending AI Scan" placeholders in the Register, exports, or billing stats
     if role == "truck_owner":
         pending_trip_ids = {c["trip_id"] for c in driver_uploads}
-        scoped_trips = [t for t in scoped_trips if not (t["id"] in pending_trip_ids and t.get("challan_count", 0) == 1 and t.get("notes", "").startswith("Uploaded by driver"))]
+        scoped_trips = [
+            t
+            for t in scoped_trips
+            if t["id"] not in pending_trip_ids
+            and (t.get("expected_challan_no") or "").upper() != "PENDING"
+            and (t.get("origin_mine") or "") != "Pending AI Scan"
+            and (t.get("destination_plant") or "") != "Pending AI Scan"
+        ]
 
     # List owner's driver accounts
     owner_drivers = []
