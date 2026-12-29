@@ -954,14 +954,18 @@ async def driver_upload_challan(
     fp = UPLOADS_DIR / safe_name
     fp.write_bytes(data)
 
-    # Locate linked truck owner via matching fleet organization
+    # Locate linked truck owner strictly via matching fleet organization
     owners = db.select("users", {"role": "truck_owner"})
+    driver_org = (driver.get("organization") or "").strip().lower()
     owner = next(
-        (o for o in owners if (o.get("organization") or "").strip().lower() == (driver.get("organization") or "").strip().lower()),
-        owners[0] if owners else None,
+        (o for o in owners if (o.get("organization") or "").strip().lower() == driver_org),
+        None,
     )
     if not owner:
-        raise HTTPException(status_code=400, detail="No matching Truck Owner found for your fleet.")
+        raise HTTPException(
+            status_code=400,
+            detail=f"No Truck Owner found for fleet '{driver.get('organization')}'. Please use the exact Fleet Name registered by your Truck Owner.",
+        )
 
     owner_trucks = db.select("trucks", {"owner_id": owner["id"]})
     truck = None
