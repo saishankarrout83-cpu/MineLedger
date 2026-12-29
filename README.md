@@ -6,13 +6,9 @@
 
 ## Live Deployment
 
-- **Backend API (Render):** https://mineledger.onrender.com
-- **API Docs (Swagger):** https://mineledger.onrender.com/docs
-- **Health Check:** https://mineledger.onrender.com/api/health
-- **Frontend (Vercel):** Deployed from `frontend/` via `VITE_API_BASE=https://mineledger.onrender.com/api`
-- **Database:** Supabase PostgreSQL (`ap-south-1`, Row Level Security enabled)
-
-> *Note:* Render's free tier spins down after inactivity—open `/api/health` ~30 seconds before a demo to wake the server instantly.
+- **Frontend:** Vercel (`frontend/`)
+- **Backend API:** https://mineledger.onrender.com (Render)
+- **Database:** Supabase PostgreSQL
 
 ---
 
@@ -29,18 +25,6 @@
    - Unscanned `"Pending AI Scan"` placeholders are strictly excluded from the register, totals, and exports.
    - Owners can **Edit** any extracted field, **Delete** accidental/duplicate uploads, and click **`Paid` / `Pending`** to toggle payment status on every trip.
 4. **Print Hardcopy / Export** — At the end of the week/month, fill the optional **Bill header details** (`To`, `Bank A/c No.`, `IFSC`, `PAN`, `Week Ending`) and click **Print** for a clean A4 hardcopy with `TOTAL`, `Rupees (in words)`, `Encl. (s)`, `E. & O. E.`, and **signature lines**—or export **CSV / Excel (`.xlsx`)**.
-
----
-
-## Demo Accounts
-
-| Role | Email | Password | Fleet |
-| :--- | :--- | :--- | :--- |
-| **Truck Owner** | `vikram@mohantyfleet.in` | `owner123` | Mohanty Bulk Transport |
-| **Truck Driver** | `ramesh@mohantyfleet.in` | `driver123` | Mohanty Bulk Transport |
-
-- **Strict Account Isolation:** Every Truck Owner's data is completely private. Drivers must match their Truck Owner's exact **Fleet Name** so photos route strictly to the right owner (no cross-fleet leakage).
-- **1-Click Demo Challans:** Built-in synthetic sample challan PNGs are available directly inside the **Truck Driver** and **Truck Owner** dashboards for quick testing.
 
 ---
 
