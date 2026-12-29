@@ -1,8 +1,8 @@
 import React, { useRef, useState } from 'react';
-import { Camera, UploadCloud, CheckCircle2, Clock, Eye } from 'lucide-react';
+import { Camera, UploadCloud, CheckCircle2, Clock, Eye, Trash2 } from 'lucide-react';
 import { api, formatDate } from '../api';
 
-export default function DriverDashboard({ data, currentUser, onUpload, onOpenChallan }) {
+export default function DriverDashboard({ data, currentUser, onUpload, onDeleteChallan, onOpenChallan }) {
   const [selectedTruckId, setSelectedTruckId] = useState(data.trucks[0]?.id || '');
   const [note, setNote] = useState('');
   const [file, setFile] = useState(null);
@@ -199,6 +199,20 @@ export default function DriverDashboard({ data, currentUser, onUpload, onOpenCha
                   <button className="btn btn-outline btn-sm" onClick={() => onOpenChallan(c)}>
                     <Eye size={13} /> View
                   </button>
+                  {!extracted && onDeleteChallan && (
+                    <button
+                      className="btn btn-outline btn-sm"
+                      title="Delete accidental upload"
+                      style={{ color: '#dc2626' }}
+                      onClick={() => {
+                        if (window.confirm('Delete this uploaded challan photo?')) {
+                          onDeleteChallan(c.id);
+                        }
+                      }}
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  )}
                 </div>
               );
             })}

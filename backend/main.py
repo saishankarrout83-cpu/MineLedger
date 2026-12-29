@@ -520,6 +520,18 @@ class BulkRatePayload(BaseModel):
     rate_per_mt: float
 
 
+class TripUpdatePayload(BaseModel):
+    dispatch_date: Optional[str] = None
+    expected_challan_no: Optional[str] = None
+    truck_id: Optional[int] = None
+    origin_mine: Optional[str] = None
+    destination_plant: Optional[str] = None
+    gross_wt_mt: Optional[float] = None
+    net_wt_mt: Optional[float] = None
+    rate_per_mt: Optional[float] = None
+    payment_status: Optional[str] = None  # PENDING | PAID
+
+
 class DriverCreatePayload(BaseModel):
     name: str
     email: str
@@ -1166,6 +1178,174 @@ def update_bulk_rate(payload: BulkRatePayload, authorization: Optional[str] = He
             db.update("trips", tr["id"], {"rate_per_mt": rate})
             updated += 1
     return {"updated": updated, "rate_per_mt": rate}
+
+
+@app.patch("/api/trips/{trip_id}")
+def update_trip_record(trip_id: int, payload: TripUpdatePayload, authorization: Optional[str] = Header(default=None)):
+    """Allows Truck Owner to fix extracted trip fields or toggle payment status (Pending / Paid)."""
+    owner = require_user(authorization)
+    require_role(owner, "truck_owner")
+    trip = db.get_one("trips", {"id": trip_id})
+    if not trip:
+        raise HTTPException(status_code=404, detail="Trip not found.")
+    truck = db.get_one("trucks", {"id": trip["truck_id"]})
+    if not truck or truck["owner_id"] != owner["id"]:
+        raise HTTPException(status_code=403, detail="Not authorized to edit this trip.")
+
+    updates: Dict[str, Any] = {}
+    if payload.dispatch_date is not None and payload.dispatch_date.strip():
+        updates["dispatch_date"] = payload.dispatch_date.strip()
+    if payload.expected_challan_no is not None:
+        updates["expected_challan_no"] = payload.expected_challan_no.strip()
+    if payload.origin_mine is not None:
+        updates["origin_mine"] = payload.origin_mine.strip()
+    if payload.destination_plant is not None:
+        updates["destination_plant"] = payload.destination_plant.strip()
+    if payload.truck_id is not None:
+        new_truck = db.get_one("trucks", {"id": payload.truck_id})
+        if new_truck and new_truck["owner_id"] == owner["id"]:
+            updates["truck_id"] = new_truck["id"]
+            updates["driver_name"] = new_truck["driver_name"]
+    if payload.gross_wt_mt is not None:
+        updates["dispatched_qty_mt"] = float(payload.gross_wt_mt)
+    if payload.net_wt_mt is not None:
+        updates["received_qty_mt"] = float(payload.net_wt_mt)
+    if payload.rate_per_mt is not None and payload.rate_per_mt > 0:
+        updates["rate_per_mt"] = float(payload.rate_per_mt)
+
+    if payload.payment_status in ("PENDING", "PAID"):
+        updates["status"] = "PAID" if payload.payment_status == "PAID" else "UNLOADED"
+
+    if updates:
+        trip = db.update("trips", trip_id, updates) or trip
+
+    # Sync latest linked challan weights/fields so table always reflects owner edits
+    t_challans = db.select("challans", {"trip_id": trip_id})
+    for c in t_challans:
+        c_upd: Dict[str, Any] = {}
+        if payload.dispatch_date is not None and payload.dispatch_date.strip():
+            c_upd["extracted_date"] = payload.dispatch_date.strip()
+        if payload.expected_challan_no is not None:
+            c_upd["extracted_challan_no"] = payload.expected_challan_no.strip()
+        if payload.destination_plant is not None:
+            c_upd["extracted_destination"] = payload.destination_plant.strip()
+        if payload.gross_wt_mt is not None:
+            c_upd["gross_wt_mt"] = float(payload.gross_wt_mt)
+        if payload.net_wt_mt is not None:
+            c_upd["net_wt_mt"] = float(payload.net_wt_mt)
+            c_upd["extracted_qty_mt"] = float(payload.net_wt_mt)
+        if c_upd:
+            db.update("challans", c["id"], c_upd)
+
+    # Sync payment record amount & status
+    payable_mt = float(trip.get("received_qty_mt") if trip.get("received_qty_mt") is not None else trip.get("dispatched_qty_mt") or 0.0)
+    rate = float(trip.get("rate_per_mt") or 480.0)
+    gross_amt = round(payable_mt * rate, 2)
+    existing_pay = db.get_one("payments", {"trip_id": trip_id})
+    target_pay_status = payload.payment_status if payload.payment_status in ("PENDING", "PAID") else ((existing_pay or {}).get("status") or ("PAID" if trip.get("status") == "PAID" else "PENDING"))
+    now = utcnow_iso()
+    if existing_pay:
+        ded = float(existing_pay.get("deductions") or 0.0)
+        db.update(
+            "payments",
+            existing_pay["id"],
+            {
+                "payable_qty_mt": round(payable_mt, 3),
+                "rate_per_mt": rate,
+                "gross_amount": gross_amt,
+                "net_amount": round(max(0.0, gross_amt - ded), 2),
+                "status": target_pay_status,
+                "paid_at": (existing_pay.get("paid_at") or now) if target_pay_status == "PAID" else None,
+            },
+        )
+    elif payload.payment_status == "PAID":
+        db.insert(
+            "payments",
+            {
+                "trip_id": trip_id,
+                "owner_id": owner["id"],
+                "payable_qty_mt": round(payable_mt, 3),
+                "rate_per_mt": rate,
+                "gross_amount": gross_amt,
+                "deductions": 0.0,
+                "net_amount": gross_amt,
+                "status": "PAID",
+                "payment_mode": "DIRECT",
+                "notes": "Marked paid by Truck Owner.",
+                "approved_at": now,
+                "paid_at": now,
+            },
+        )
+
+    _log(owner["name"], "truck_owner", "TRIP_UPDATED", f"Updated trip {trip['trip_code']} (Status: {trip['status']}).", trip_id)
+    return trip
+
+
+@app.delete("/api/trips/{trip_id}")
+def delete_trip_record(trip_id: int, authorization: Optional[str] = Header(default=None)):
+    """Deletes an accidental or duplicate trip and its linked records."""
+    owner = require_user(authorization)
+    require_role(owner, "truck_owner")
+    trip = db.get_one("trips", {"id": trip_id})
+    if not trip:
+        raise HTTPException(status_code=404, detail="Trip not found.")
+    truck = db.get_one("trucks", {"id": trip["truck_id"]})
+    if not truck or truck["owner_id"] != owner["id"]:
+        raise HTTPException(status_code=403, detail="Not authorized to delete this trip.")
+
+    # Clean up linked uploaded files (never delete shared demo samples)
+    for c in db.select("challans", {"trip_id": trip_id}):
+        sp = c.get("stored_path") or ""
+        if sp and not sp.startswith(("sample_", "test_upload_")):
+            fp = UPLOADS_DIR / Path(sp).name
+            if fp.exists():
+                try:
+                    fp.unlink()
+                except Exception:
+                    pass
+
+    db.delete("activity_logs", {"trip_id": trip_id})
+    db.delete("discrepancies", {"trip_id": trip_id})
+    db.delete("payments", {"trip_id": trip_id})
+    db.delete("challans", {"trip_id": trip_id})
+    db.delete("trips", {"id": trip_id})
+    return {"deleted": True, "trip_id": trip_id}
+
+
+@app.delete("/api/challans/{challan_id}")
+def delete_challan_photo(challan_id: int, authorization: Optional[str] = Header(default=None)):
+    """Deletes an accidental or duplicate challan photo (and its placeholder trip if orphaned)."""
+    user = require_user(authorization)
+    require_role(user, "truck_owner", "truck_driver")
+    chl = db.get_one("challans", {"id": challan_id})
+    if not chl:
+        raise HTTPException(status_code=404, detail="Challan photo not found.")
+
+    trip = db.get_one("trips", {"id": chl["trip_id"]})
+    truck = db.get_one("trucks", {"id": trip["truck_id"]}) if trip else None
+    if user["role"] == "truck_driver" and chl["uploaded_by_id"] != user["id"]:
+        raise HTTPException(status_code=403, detail="You can only delete your own uploads.")
+    if user["role"] == "truck_owner" and (not truck or truck["owner_id"] != user["id"]):
+        raise HTTPException(status_code=403, detail="Not authorized to delete this challan.")
+
+    sp = chl.get("stored_path") or ""
+    if sp and not sp.startswith(("sample_", "test_upload_")):
+        fp = UPLOADS_DIR / Path(sp).name
+        if fp.exists():
+            try:
+                fp.unlink()
+            except Exception:
+                pass
+
+    db.delete("challans", {"id": challan_id})
+    if trip:
+        remaining = db.select("challans", {"trip_id": trip["id"]})
+        if not remaining and (trip.get("notes") or "").startswith("Uploaded by driver"):
+            db.delete("activity_logs", {"trip_id": trip["id"]})
+            db.delete("payments", {"trip_id": trip["id"]})
+            db.delete("discrepancies", {"trip_id": trip["id"]})
+            db.delete("trips", {"id": trip["id"]})
+    return {"deleted": True, "challan_id": challan_id}
 
 
 @app.post("/api/challans/scan-to-register")

@@ -187,6 +187,7 @@ export default function App() {
                 data={data}
                 currentUser={user}
                 onUpload={(fd) => wrap(() => api.driverUpload(fd), 'Challan photo sent to your Truck Owner!')}
+                onDeleteChallan={(id) => wrap(() => api.deleteChallan(id), 'Upload deleted.')}
                 onOpenChallan={(c) => setSelectedChallan(c)}
               />
             ) : (
@@ -198,6 +199,9 @@ export default function App() {
                 onRegisterTruck={(payload) => wrap(() => api.createTruck(payload), 'Truck added!')}
                 onCreateDriver={(payload) => wrap(() => api.createDriver(payload), 'Driver login created!')}
                 onUpdateRate={(rate) => wrap(() => api.updateBulkRate(rate), 'Billing rate updated!')}
+                onUpdateTrip={(id, payload) => wrap(() => api.updateTrip(id, payload), 'Trip updated!')}
+                onDeleteTrip={(id) => wrap(() => api.deleteTrip(id), 'Trip deleted.')}
+                onDeleteChallan={(id) => wrap(() => api.deleteChallan(id), 'Photo deleted.')}
                 onOpenChallan={(c) => setSelectedChallan(c)}
               />
             )}

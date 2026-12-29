@@ -142,6 +142,23 @@ export const api = {
       body: JSON.stringify({ rate_per_mt: Number(ratePerMt) }),
     }),
 
+  updateTrip: (tripId, payload) =>
+    request(`/trips/${tripId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  deleteTrip: (tripId) =>
+    request(`/trips/${tripId}`, {
+      method: 'DELETE',
+    }),
+
+  deleteChallan: (challanId) =>
+    request(`/challans/${challanId}`, {
+      method: 'DELETE',
+    }),
+
   reviewChallan: (challanId, status) =>
     request(`/challans/${challanId}/review`, {
       method: 'POST',
