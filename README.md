@@ -18,8 +18,6 @@
 
 ## How It Works
 
-![MineLedger Workflow](docs/mineledger_workflow_diagram.jpg)
-
 1. **Truck Driver Uploads Photo** — Driver signs in to a simple mobile-friendly portal and uploads a photo of the challan (no billing or register clutter).
 2. **Truck Owner Runs AI Extraction** — Incoming driver photos appear under **Photos from Drivers**. Clicking **Scan with AI** uses **Gemini Vision (`gemini-2.0-flash`)** to extract:
    - `Date of Delivery`
