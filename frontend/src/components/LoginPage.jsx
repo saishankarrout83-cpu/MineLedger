@@ -58,7 +58,7 @@ export default function LoginPage({ onAuthenticated, initialMode = 'login', onBa
             <Truck size={18} strokeWidth={2.2} />
           </div>
           <span className="min-brand-text">
-            Mine<span>Ledger</span>
+            Mine<span>Track</span>
           </span>
         </div>
         {onBack && (

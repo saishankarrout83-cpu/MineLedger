@@ -1,6 +1,6 @@
-# MineLedger — Smart Mining Challan & Billing Register Platform
+# MineTrack — Smart Mining Challan & Billing Register Platform
 
-**MineLedger** eliminates manual paper registers for mining truck owners and drivers. Instead of drivers handing over physical challans for owners to copy by hand into paper logbooks, drivers simply upload challan photos from their phone—and owners extract the details with **Gemini Vision AI**, manage their online **Transport Contractor Bill Register**, track **Paid / Pending** status on every trip, and **Print** a clean hardcopy statement to submit to the Depositor for payment.
+**MineTrack** eliminates manual paper registers for mining truck owners and drivers. Instead of drivers handing over physical challans for owners to copy by hand into paper logbooks, drivers simply upload challan photos from their phone—and owners extract the details with **Gemini Vision AI**, manage their online **Transport Contractor Bill Register**, track **Paid / Pending** status on every trip, and **Print** a clean hardcopy statement to submit to the Depositor for payment.
 
 ---
 

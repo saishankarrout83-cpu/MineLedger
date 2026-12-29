@@ -314,7 +314,7 @@ export default function OwnerDashboard({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `MineLedger_Billing_Statement_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `MineTrack_Billing_Statement_${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };

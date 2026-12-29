@@ -144,7 +144,7 @@ export default function DigitalRegister({ data }) {
                 className="btn btn-success"
                 onClick={() =>
                   downloadCsv(
-                    'MineLedger_Truck_Wise_Report.csv',
+                    'MineTrack_Truck_Wise_Report.csv',
                     ['Truck No', 'Owner', 'Trips', 'Submitted', 'Verified', 'Total Weight (MT)', 'Earned (INR)', 'Pending (INR)'],
                     truckReport.map((r) => [r.truck_number, r.owner, r.trips, r.submitted, r.verified, r.total_mt.toFixed(2), r.earned.toFixed(2), r.pending.toFixed(2)]),
                   )
@@ -158,7 +158,7 @@ export default function DigitalRegister({ data }) {
                 className="btn btn-success"
                 onClick={() =>
                   downloadCsv(
-                    'MineLedger_Monthly_Report.csv',
+                    'MineTrack_Monthly_Report.csv',
                     ['Month', 'Trips', 'Submitted', 'Verified', 'Total Weight (MT)', 'Earned (INR)', 'Pending (INR)'],
                     monthlyReport.map((r) => [r.month, r.trips, r.submitted, r.verified, r.total_mt.toFixed(2), r.earned.toFixed(2), r.pending.toFixed(2)]),
                   )

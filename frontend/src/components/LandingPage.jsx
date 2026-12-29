@@ -12,7 +12,7 @@ export default function LandingPage({ onOpenLogin, onOpenRegister }) {
               <Truck size={19} strokeWidth={2.2} />
             </div>
             <span className="min-brand-text">
-              Mine<span>Ledger</span>
+              Mine<span>Track</span>
             </span>
           </div>
 
@@ -125,11 +125,11 @@ export default function LandingPage({ onOpenLogin, onOpenRegister }) {
               <Truck size={16} strokeWidth={2.2} />
             </div>
             <span className="min-brand-text white">
-              Mine<span>Ledger</span>
+              Mine<span>Track</span>
             </span>
           </div>
           <div className="min-footer-mid">Clear records. Confident operations.</div>
-          <div className="min-footer-copy">© 2026 MineLedger</div>
+          <div className="min-footer-copy">© 2026 MineTrack</div>
         </div>
       </footer>
     </div>

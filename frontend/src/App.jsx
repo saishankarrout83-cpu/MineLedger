@@ -102,7 +102,7 @@ export default function App() {
   if (!authChecked) {
     return (
       <div className="simple-auth-shell">
-        <div className="muted">Loading MineLedger…</div>
+        <div className="muted">Loading MineTrack…</div>
       </div>
     );
   }
@@ -135,7 +135,7 @@ export default function App() {
             </div>
             <div>
               <div className="min-brand-text" style={{ fontSize: 18 }}>
-                Mine<span>Ledger</span>
+                Mine<span>Track</span>
               </div>
             </div>
           </div>
